@@ -1,0 +1,159 @@
+import 'dart:convert';
+
+import 'package:flutter_test/flutter_test.dart';
+import 'package:http/http.dart' as http;
+import 'package:http/testing.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
+
+import 'package:qiangzhou_deck/main.dart';
+import 'package:qiangzhou_deck/models/models.dart';
+import 'package:qiangzhou_deck/services/api_client.dart';
+import 'package:qiangzhou_deck/state/session_controller.dart';
+
+void main() {
+  testWidgets('Renders login screen when no saved session exists', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final session = SessionController();
+
+    await tester.pumpWidget(QingzhouDeckApp(session: session));
+    await tester.pumpAndSettle();
+
+    expect(find.text('轻舟影院'), findsOneWidget);
+    expect(find.text('服务器地址'), findsOneWidget);
+    expect(find.text('登录影院'), findsOneWidget);
+
+    await tester.tap(find.text('登录影院'));
+    await tester.pump();
+
+    expect(find.text('请输入用户名'), findsOneWidget);
+    expect(find.text('请输入密码'), findsOneWidget);
+  });
+
+  testWidgets('Renders home shell and navigation rail on wide desktop viewport', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(1280, 800);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final session = _FakeAuthenticatedSession();
+
+    await tester.pumpWidget(QingzhouDeckApp(session: session));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(NavigationRail), findsOneWidget);
+    expect(find.text('首页'), findsWidgets);
+    expect(find.text('媒体库'), findsWidgets);
+    expect(find.text('我的媒体库'), findsOneWidget);
+    expect(find.text('电影库'), findsOneWidget);
+    expect(find.text('40%'), findsOneWidget);
+    expect(find.text('3/12 集'), findsOneWidget);
+    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+
+    // Switch to Library tab and verify compact filter bar with watch_status filter
+    await tester.tap(find.text('媒体库').first);
+    await tester.pumpAndSettle();
+
+    expect(find.text('全部媒体库'), findsOneWidget);
+    expect(find.text('全部进度'), findsOneWidget);
+    expect(find.text('筛选'), findsOneWidget);
+  });
+}
+
+class _FakeAuthenticatedSession extends SessionController {
+  late final DockApiClient _mockApi = DockApiClient(
+    baseUrl: 'http://localhost:8090',
+    accessToken: 'jwt',
+    httpClient: MockClient((req) async {
+      if (req.url.path == '/api/v1/home/recent') {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode([
+            {
+              'id': 10,
+              'library_id': 1,
+              'item_type': 'movie',
+              'title': '测试电影A',
+              'year': 2024,
+              'user_data': {
+                'position_sec': 400,
+                'duration_sec': 1000,
+                'is_watched': false,
+              },
+            },
+            {
+              'id': 11,
+              'library_id': 1,
+              'item_type': 'series',
+              'title': '测试剧集B',
+              'year': 2024,
+              'user_data': {
+                'is_watched': false,
+                'watched_episodes': 3,
+                'total_episodes': 12,
+              },
+            },
+            {
+              'id': 12,
+              'library_id': 1,
+              'item_type': 'movie',
+              'title': '测试电影C',
+              'year': 2023,
+              'user_data': {
+                'is_watched': true,
+              },
+            },
+          ])),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.url.path == '/api/v1/items') {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({'items': [], 'total': 0})),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      return http.Response('[]', 200);
+    }),
+  );
+
+  @override
+  DockApiClient get api => _mockApi;
+
+  @override
+  bool get initialized => true;
+
+  @override
+  bool get isRestoring => false;
+
+  @override
+  bool get isAuthenticated => true;
+
+  @override
+  User? get user => const User(
+        id: 1,
+        username: 'alice',
+        role: 'user',
+        isActive: true,
+      );
+
+  @override
+  List<Library> get libraries => const [
+        Library(
+          id: 1,
+          name: '电影库',
+          mediaType: 'movie',
+          mountId: 1,
+          rootPaths: ['/movies'],
+        ),
+      ];
+
+  @override
+  Future<void> init() async {}
+}
