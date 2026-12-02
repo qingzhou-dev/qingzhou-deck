@@ -225,7 +225,7 @@ class _LoginScreenState extends State<LoginScreen> {
                           hintText: 'http://192.168.1.10:8090',
                           prefixIcon: const Icon(Icons.dns_outlined),
                           suffixIcon: IconButton(
-                            tooltip: '检测服务器连接',
+                            tooltip: '测试服务器连通性',
                             onPressed: _checkingServer ? null : _probeServer,
                             icon: _checkingServer
                                 ? const SizedBox(
@@ -235,7 +235,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                       strokeWidth: 2,
                                     ),
                                   )
-                                : const Icon(Icons.wifi_find_rounded),
+                                : const Icon(Icons.network_check_rounded),
                           ),
                         ),
                         validator: (v) {
