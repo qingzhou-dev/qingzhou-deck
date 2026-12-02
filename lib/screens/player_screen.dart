@@ -50,6 +50,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _warningDismissTimer;
   String? _lastWarningKey;
   DateTime? _lastWarningAt;
+  Offset? _doubleTapLocalPos;
+  int _doubleTapSeekDelta = 0;
+  Timer? _doubleTapFeedbackTimer;
   bool _controlsVisible = true;
   Timer? _hideControlsTimer;
   Timer? _heartbeatTimer;
@@ -225,6 +228,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   @override
   void dispose() {
+    _doubleTapFeedbackTimer?.cancel();
     _warningDismissTimer?.cancel();
     _hideControlsTimer?.cancel();
     _heartbeatTimer?.cancel();
@@ -422,6 +426,39 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final target = (_position.inSeconds + deltaSec).clamp(0, maxSec > 0 ? maxSec : 1 << 30);
     _player.seek(Duration(seconds: target));
     _scheduleHideControls();
+  }
+
+  void _handleDoubleTap(double viewportWidth) {
+    final dx = _doubleTapLocalPos?.dx ?? (viewportWidth / 2);
+    final width = viewportWidth > 0 ? viewportWidth : MediaQuery.sizeOf(context).width;
+    if (dx < width / 3) {
+      _triggerDoubleTapSeek(-10);
+    } else if (dx > width * 2 / 3) {
+      _triggerDoubleTapSeek(10);
+    } else {
+      _doubleTapFeedbackTimer?.cancel();
+      setState(() => _doubleTapSeekDelta = 0);
+      _player.playOrPause();
+      _scheduleHideControls();
+    }
+  }
+
+  void _triggerDoubleTapSeek(int stepSec) {
+    _seekRelative(stepSec);
+    _doubleTapFeedbackTimer?.cancel();
+    setState(() {
+      if ((_doubleTapSeekDelta > 0 && stepSec < 0) ||
+          (_doubleTapSeekDelta < 0 && stepSec > 0)) {
+        _doubleTapSeekDelta = stepSec;
+      } else {
+        _doubleTapSeekDelta += stepSec;
+      }
+    });
+    _doubleTapFeedbackTimer = Timer(const Duration(milliseconds: 850), () {
+      if (mounted) {
+        setState(() => _doubleTapSeekDelta = 0);
+      }
+    });
   }
 
   KeyEventResult _handleKeyEvent(FocusNode node, KeyEvent event) {
@@ -892,26 +929,91 @@ class _PlayerScreenState extends State<PlayerScreen> {
               }
               _scheduleHideControls();
             },
-            child: GestureDetector(
-              behavior: HitTestBehavior.opaque,
-              onTap: _toggleControls,
-              onDoubleTap: () {
-                _player.playOrPause();
-                _scheduleHideControls();
-              },
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  Center(
-                    child: Video(
-                      controller: _videoController,
-                      controls: NoVideoControls,
+            child: LayoutBuilder(
+              builder: (context, constraints) => GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: _toggleControls,
+                onDoubleTapDown: (details) {
+                  _doubleTapLocalPos = details.localPosition;
+                },
+                onDoubleTap: () => _handleDoubleTap(constraints.maxWidth),
+                child: Stack(
+                  fit: StackFit.expand,
+                  children: [
+                    Center(
+                      child: Video(
+                        controller: _videoController,
+                        controls: NoVideoControls,
+                      ),
                     ),
-                  ),
-                  if (_initializing || (_buffering && _error == null))
-                    const Center(
-                      child: CircularProgressIndicator(color: AppColors.primary),
-                    ),
+                    if (_initializing || (_buffering && _error == null))
+                      const Center(
+                        child: CircularProgressIndicator(color: AppColors.primary),
+                      ),
+                    if (_doubleTapSeekDelta != 0 && _error == null)
+                      Positioned(
+                        left: _doubleTapSeekDelta < 0 ? 36 : null,
+                        right: _doubleTapSeekDelta > 0 ? 36 : null,
+                        top: 0,
+                        bottom: 0,
+                        child: IgnorePointer(
+                          child: Center(
+                            child: AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 160),
+                              child: Container(
+                                key: ValueKey(_doubleTapSeekDelta),
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 18,
+                                  vertical: 12,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.62),
+                                  borderRadius: BorderRadius.circular(28),
+                                  border: Border.all(
+                                    color: Colors.white.withValues(alpha: 0.16),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    if (_doubleTapSeekDelta < 0) ...[
+                                      const Icon(
+                                        Icons.fast_rewind_rounded,
+                                        color: Colors.white,
+                                        size: 24,
+                                      ),
+                                      const SizedBox(width: 6),
+                                      Text(
+                                        '快退 ${_doubleTapSeekDelta.abs()} 秒',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ] else ...[
+                                      Text(
+                                        '快进 $_doubleTapSeekDelta 秒',
+                                        style: const TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                      const SizedBox(width: 6),
+                                      const Icon(
+                                        Icons.fast_forward_rounded,
+                                        color: Colors.white,
+                                        size: 24,
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                   if (_warningBanner != null && _error == null)
                     Positioned(
                       top: MediaQuery.paddingOf(context).top + 56,
@@ -1275,6 +1377,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           ),
         ),
       ),
+    ),
     );
   }
 }
