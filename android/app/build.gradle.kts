@@ -5,7 +5,7 @@ plugins {
 }
 
 android {
-    namespace = "com.example.qiangzhou_deck"
+    namespace = "dev.qingzhou.dock"
     compileSdk = flutter.compileSdkVersion
     ndkVersion = flutter.ndkVersion
 
@@ -15,10 +15,7 @@ android {
     }
 
     defaultConfig {
-        // TODO: Specify your own unique Application ID (https://developer.android.com/studio/build/application-id.html).
-        applicationId = "com.example.qiangzhou_deck"
-        // You can update the following values to match your application needs.
-        // For more information, see: https://flutter.dev/to/review-gradle-config.
+        applicationId = "dev.qingzhou.dock"
         minSdk = flutter.minSdkVersion
         targetSdk = flutter.targetSdkVersion
         // Uses the version code from pubspec.yaml. When using split APKs, 1000 * ABI_VERSION
@@ -46,4 +43,22 @@ kotlin {
 
 flutter {
     source = "../.."
+}
+
+// Also emit qingzhou-deck-*.apk copies alongside Flutter's default app-*.apk outputs.
+tasks.configureEach {
+    if (name == "assembleRelease" || name == "assembleDebug" || name == "assembleProfile") {
+        val buildDir = layout.buildDirectory
+        doLast {
+            val flutterApkDir = buildDir.dir("outputs/flutter-apk").get().asFile
+            if (flutterApkDir.isDirectory) {
+                flutterApkDir.listFiles()?.forEach { f ->
+                    if (f.isFile && f.name.startsWith("app-") && f.name.endsWith(".apk")) {
+                        val renamed = f.resolveSibling("qingzhou-deck-" + f.name.removePrefix("app-"))
+                        f.copyTo(renamed, overwrite = true)
+                    }
+                }
+            }
+        }
+    }
 }
