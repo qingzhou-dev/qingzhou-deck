@@ -12,10 +12,12 @@ class HomeScreen extends StatefulWidget {
     super.key,
     required this.session,
     required this.onOpenLibrary,
+    this.onOpenFavorites,
   });
 
   final SessionController session;
   final void Function(int? libraryId) onOpenLibrary;
+  final VoidCallback? onOpenFavorites;
 
   @override
   State<HomeScreen> createState() => HomeScreenState();
@@ -28,6 +30,7 @@ class HomeScreenState extends State<HomeScreen> {
   List<HomeItem> _continueWatching = const [];
   List<HomeItem> _nextUp = const [];
   List<MediaItem> _recent = const [];
+  List<MediaItem> _favorites = const [];
 
   @override
   void initState() {
@@ -37,7 +40,10 @@ class HomeScreenState extends State<HomeScreen> {
 
   Future<void> load() async {
     setState(() {
-      _loading = _continueWatching.isEmpty && _nextUp.isEmpty && _recent.isEmpty;
+      _loading = _continueWatching.isEmpty &&
+          _nextUp.isEmpty &&
+          _recent.isEmpty &&
+          _favorites.isEmpty;
       _error = null;
     });
 
@@ -47,12 +53,15 @@ class HomeScreenState extends State<HomeScreen> {
         api.getContinueWatching(limit: 20),
         api.getNextUp(limit: 20),
         api.getRecentItems(limit: 24),
+        api.listItems(favoriteOnly: true, limit: 20),
       ]);
       if (!mounted) return;
+      final favPage = results[3] as PaginatedItems<MediaItem>;
       setState(() {
         _continueWatching = results[0] as List<HomeItem>;
         _nextUp = results[1] as List<HomeItem>;
         _recent = results[2] as List<MediaItem>;
+        _favorites = favPage.items;
         _loading = false;
       });
     } catch (e) {
@@ -96,7 +105,8 @@ class HomeScreenState extends State<HomeScreen> {
     if (_error != null &&
         _continueWatching.isEmpty &&
         _nextUp.isEmpty &&
-        _recent.isEmpty) {
+        _recent.isEmpty &&
+        _favorites.isEmpty) {
       return ErrorStateView(message: _error!, onRetry: load);
     }
 
@@ -109,6 +119,7 @@ class HomeScreenState extends State<HomeScreen> {
     final hasNothing = _continueWatching.isEmpty &&
         _nextUp.isEmpty &&
         _recent.isEmpty &&
+        _favorites.isEmpty &&
         libraries.isEmpty;
 
     return RefreshIndicator(
@@ -219,6 +230,31 @@ class HomeScreenState extends State<HomeScreen> {
                             initialItem: hi.series ?? hi.item,
                           ),
                           onPlayTap: () => _playHomeItem(hi),
+                        );
+                      },
+                    ),
+                  ),
+                ],
+                if (_favorites.isNotEmpty) ...[
+                  _SectionHeader(
+                    title: '我的收藏',
+                    actionLabel: '查看全部',
+                    onAction: widget.onOpenFavorites,
+                  ),
+                  SizedBox(
+                    height: 286,
+                    child: ListView.separated(
+                      scrollDirection: Axis.horizontal,
+                      padding: const EdgeInsets.symmetric(horizontal: 20),
+                      itemCount: _favorites.length,
+                      separatorBuilder: (_, _) => const SizedBox(width: 14),
+                      itemBuilder: (context, index) {
+                        final item = _favorites[index];
+                        return MediaPosterCard(
+                          api: widget.session.api,
+                          item: item,
+                          width: 152,
+                          onTap: () => _openItem(item.id, initialItem: item),
                         );
                       },
                     ),

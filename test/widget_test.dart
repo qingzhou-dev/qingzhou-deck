@@ -51,17 +51,24 @@ void main() {
     expect(find.text('首页'), findsWidgets);
     expect(find.text('媒体库'), findsWidgets);
     expect(find.text('我的媒体库'), findsOneWidget);
+    expect(find.text('我的收藏'), findsOneWidget);
+    expect(find.text('收藏影片D'), findsWidgets);
     expect(find.text('电影库'), findsOneWidget);
+
+    await tester.drag(find.byType(ListView).first, const Offset(0, -450));
+    await tester.pumpAndSettle();
+
     expect(find.text('40%'), findsOneWidget);
     expect(find.text('3/12 集'), findsOneWidget);
     expect(find.byIcon(Icons.check_rounded), findsOneWidget);
 
-    // Switch to Library tab and verify compact filter bar with watch_status filter
+    // Switch to Library tab and verify compact filter bar with watch_status & favorite filter
     await tester.tap(find.text('媒体库').first);
     await tester.pumpAndSettle();
 
     expect(find.text('全部媒体库'), findsOneWidget);
     expect(find.text('全部进度'), findsOneWidget);
+    expect(find.text('收藏'), findsOneWidget);
     expect(find.text('筛选'), findsOneWidget);
   });
 
@@ -190,6 +197,28 @@ class _FakeAuthenticatedSession extends SessionController {
         );
       }
       if (req.url.path == '/api/v1/items') {
+        if (req.url.queryParameters['favorite'] == 'true') {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'items': [
+                {
+                  'id': 20,
+                  'library_id': 1,
+                  'item_type': 'movie',
+                  'title': '收藏影片D',
+                  'year': 2022,
+                  'user_data': {
+                    'is_favorite': true,
+                    'is_watched': false,
+                  },
+                },
+              ],
+              'total': 1,
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
         return http.Response.bytes(
           utf8.encode(jsonEncode({'items': [], 'total': 0})),
           200,

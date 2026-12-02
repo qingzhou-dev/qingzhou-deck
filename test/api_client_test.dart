@@ -368,7 +368,7 @@ void main() {
       expect(page.items[1].userData?.progressRatio, closeTo(5 / 28, 0.001));
     });
 
-    test('passes watch_status query parameter in listItems', () async {
+    test('passes watch_status and favorite query parameters in listItems', () async {
       Uri? capturedUri;
       final client = MockClient((req) async {
         capturedUri = req.url;
@@ -381,8 +381,13 @@ void main() {
         httpClient: client,
       );
 
-      await api.listItems(watchStatus: 'unwatched', sort: 'rating');
+      await api.listItems(
+        watchStatus: 'unwatched',
+        favoriteOnly: true,
+        sort: 'rating',
+      );
       expect(capturedUri?.queryParameters['watch_status'], 'unwatched');
+      expect(capturedUri?.queryParameters['favorite'], 'true');
       expect(capturedUri?.queryParameters['sort'], 'rating');
     });
   });

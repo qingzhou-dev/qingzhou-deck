@@ -54,6 +54,7 @@ class _MediaPosterCardState extends State<MediaPosterCard> {
 
     final sub = widget.subtitle ??
         [
+          if (item.isEpisode) item.episodeCode,
           if (item.year > 0) '${item.year}',
           item.itemTypeLabel,
         ].join(' · ');

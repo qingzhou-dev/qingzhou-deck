@@ -290,6 +290,7 @@ class DockApiClient {
     String? type,
     String? matchStatus,
     String? watchStatus,
+    bool favoriteOnly = false,
     int? genreId,
     int? year,
     String? q,
@@ -306,6 +307,7 @@ class DockApiClient {
         'match_status': matchStatus,
       if (watchStatus != null && watchStatus.isNotEmpty)
         'watch_status': watchStatus,
+      if (favoriteOnly) 'favorite': 'true',
       if (genreId != null && genreId > 0) 'genre_id': '$genreId',
       if (year != null && year > 0) 'year': '$year',
       if (q != null && q.trim().isNotEmpty) 'q': q.trim(),

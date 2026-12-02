@@ -26,6 +26,7 @@ class LibraryScreenState extends State<LibraryScreen> {
   int? _selectedLibraryId;
   String _selectedType = 'movie,series';
   String _selectedWatchStatus = '';
+  bool _onlyFavorites = false;
   int? _selectedGenreId;
   int? _selectedYear;
   String _selectedMatchStatus = '';
@@ -54,9 +55,22 @@ class LibraryScreenState extends State<LibraryScreen> {
     super.dispose();
   }
 
-  void selectLibrary(int? libraryId) {
-    if (_selectedLibraryId == libraryId) return;
-    setState(() => _selectedLibraryId = libraryId);
+  void selectLibrary(int? libraryId, {bool? favoriteOnly}) {
+    final nextFav = favoriteOnly ?? _onlyFavorites;
+    if (_selectedLibraryId == libraryId && _onlyFavorites == nextFav) return;
+    setState(() {
+      _selectedLibraryId = libraryId;
+      _onlyFavorites = nextFav;
+    });
+    _fetchItems(reset: true);
+  }
+
+  void openFavorites() {
+    setState(() {
+      _selectedLibraryId = null;
+      _selectedWatchStatus = '';
+      _onlyFavorites = true;
+    });
     _fetchItems(reset: true);
   }
 
@@ -94,9 +108,12 @@ class LibraryScreenState extends State<LibraryScreen> {
       final offset = reset ? 0 : _items.length;
       final res = await widget.session.api.listItems(
         libraryId: _selectedLibraryId,
-        type: _selectedType,
+        type: (_onlyFavorites && _selectedType == 'movie,series')
+            ? null
+            : _selectedType,
         watchStatus:
             _selectedWatchStatus.isEmpty ? null : _selectedWatchStatus,
+        favoriteOnly: _onlyFavorites,
         genreId: _selectedGenreId,
         year: _selectedYear,
         matchStatus: _selectedMatchStatus.isEmpty ? null : _selectedMatchStatus,
@@ -135,6 +152,7 @@ class LibraryScreenState extends State<LibraryScreen> {
 
       final ud = detail.userData;
       final isWatched = ud?.isWatched ?? false;
+      final isFavorite = ud?.isFavorite ?? false;
       final hasProgress = ud?.hasPartialProgress ?? false;
 
       final matchesWatchFilter = switch (_selectedWatchStatus) {
@@ -143,10 +161,11 @@ class LibraryScreenState extends State<LibraryScreen> {
         'in_progress' => !isWatched && hasProgress,
         _ => true,
       };
+      final matchesFavFilter = !_onlyFavorites || isFavorite;
 
       setState(() {
         final next = List<MediaItem>.of(_items);
-        if (!matchesWatchFilter) {
+        if (!matchesWatchFilter || !matchesFavFilter) {
           next.removeAt(idx);
           _total = (_total - 1).clamp(0, _total);
         } else {
@@ -173,6 +192,7 @@ class LibraryScreenState extends State<LibraryScreen> {
       _selectedLibraryId = null;
       _selectedType = 'movie,series';
       _selectedWatchStatus = '';
+      _onlyFavorites = false;
       _selectedGenreId = null;
       _selectedYear = null;
       _selectedMatchStatus = '';
@@ -522,6 +542,54 @@ class LibraryScreenState extends State<LibraryScreen> {
               setState(() => _selectedWatchStatus = v);
               _fetchItems(reset: true);
             },
+          ),
+          const SizedBox(width: 8),
+          InkWell(
+            onTap: () {
+              setState(() => _onlyFavorites = !_onlyFavorites);
+              _fetchItems(reset: true);
+            },
+            borderRadius: BorderRadius.circular(10),
+            child: Container(
+              height: 34,
+              padding: const EdgeInsets.symmetric(horizontal: 10),
+              decoration: BoxDecoration(
+                color: _onlyFavorites
+                    ? AppColors.danger.withValues(alpha: 0.18)
+                    : AppColors.surfaceElevated,
+                borderRadius: BorderRadius.circular(10),
+                border: Border.all(
+                  color: _onlyFavorites
+                      ? AppColors.danger.withValues(alpha: 0.7)
+                      : AppColors.border,
+                ),
+              ),
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    _onlyFavorites
+                        ? Icons.favorite_rounded
+                        : Icons.favorite_border_rounded,
+                    size: 16,
+                    color: _onlyFavorites
+                        ? AppColors.danger
+                        : AppColors.textSecondary,
+                  ),
+                  const SizedBox(width: 5),
+                  Text(
+                    '收藏',
+                    style: TextStyle(
+                      color: _onlyFavorites
+                          ? AppColors.danger
+                          : AppColors.textPrimary,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ],
+              ),
+            ),
           ),
           const SizedBox(width: 8),
           _CompactDropdown<String>(

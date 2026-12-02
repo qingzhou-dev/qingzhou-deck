@@ -26,7 +26,14 @@ class _AppShellState extends State<AppShell> {
   void _openLibraryFromHome(int? libraryId) {
     setState(() => _tabIndex = 1);
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      _libraryKey.currentState?.selectLibrary(libraryId);
+      _libraryKey.currentState?.selectLibrary(libraryId, favoriteOnly: false);
+    });
+  }
+
+  void _openFavoritesFromHome() {
+    setState(() => _tabIndex = 1);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      _libraryKey.currentState?.openFavorites();
     });
   }
 
@@ -96,6 +103,7 @@ class _AppShellState extends State<AppShell> {
         key: _homeKey,
         session: widget.session,
         onOpenLibrary: _openLibraryFromHome,
+        onOpenFavorites: _openFavoritesFromHome,
       ),
       LibraryScreen(
         key: _libraryKey,
