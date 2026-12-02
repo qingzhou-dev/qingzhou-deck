@@ -16,7 +16,10 @@ class ApiException implements Exception {
   bool get isNotFound => statusCode == 404;
 
   @override
-  String toString() => statusCode > 0 ? '[$statusCode] $message' : message;
+  String toString() {
+    if (message.isNotEmpty) return message;
+    return statusCode > 0 ? '请求失败（HTTP $statusCode）' : '网络请求失败';
+  }
 }
 
 class DockApiClient {

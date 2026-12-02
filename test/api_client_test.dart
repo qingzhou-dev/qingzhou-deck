@@ -309,7 +309,8 @@ void main() {
         throwsA(
           isA<ApiException>()
               .having((e) => e.isUnauthorized, 'isUnauthorized', true)
-              .having((e) => e.message, 'message', 'invalid or expired token'),
+              .having((e) => e.message, 'message', 'invalid or expired token')
+              .having((e) => e.toString(), 'toString', 'invalid or expired token'),
         ),
       );
       expect(unauthorizedCalled, isTrue);
