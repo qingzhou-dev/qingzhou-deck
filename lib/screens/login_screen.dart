@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/session_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/brand_logo.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.session});
@@ -153,21 +154,7 @@ class _LoginScreenState extends State<LoginScreen> {
                     children: [
                       Row(
                         children: [
-                          Container(
-                            width: 48,
-                            height: 48,
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(14),
-                              gradient: const LinearGradient(
-                                colors: [AppColors.primary, Color(0xFF2B6CB0)],
-                              ),
-                            ),
-                            child: const Icon(
-                              Icons.play_circle_filled_rounded,
-                              color: Colors.white,
-                              size: 28,
-                            ),
-                          ),
+                          const BrandLogo(size: 52, borderRadius: 14),
                           const SizedBox(width: 14),
                           const Expanded(
                             child: Column(

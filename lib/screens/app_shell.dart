@@ -2,6 +2,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../state/session_controller.dart';
 import '../theme/app_theme.dart';
+import '../widgets/brand_logo.dart';
 import 'collections_screen.dart';
 import 'home_screen.dart';
 import 'library_screen.dart';
@@ -171,21 +172,7 @@ class _AppShellState extends State<AppShell> {
                 child: Column(
                   children: [
                     const SizedBox(height: 14),
-                    Container(
-                      width: 44,
-                      height: 44,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(12),
-                        gradient: const LinearGradient(
-                          colors: [AppColors.primary, Color(0xFF2B6CB0)],
-                        ),
-                      ),
-                      child: const Icon(
-                        Icons.play_circle_filled_rounded,
-                        color: Colors.white,
-                        size: 26,
-                      ),
-                    ),
+                    const BrandLogo(size: 44, borderRadius: 12),
                     const SizedBox(height: 18),
                     Expanded(
                       child: NavigationRail(

@@ -5,6 +5,7 @@ import 'screens/app_shell.dart';
 import 'screens/login_screen.dart';
 import 'state/session_controller.dart';
 import 'theme/app_theme.dart';
+import 'widgets/brand_logo.dart';
 
 void main() {
   WidgetsFlutterBinding.ensureInitialized();
@@ -74,21 +75,7 @@ class _SplashScreen extends StatelessWidget {
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Container(
-              width: 64,
-              height: 64,
-              decoration: BoxDecoration(
-                borderRadius: BorderRadius.circular(18),
-                gradient: const LinearGradient(
-                  colors: [AppColors.primary, Color(0xFF2B6CB0)],
-                ),
-              ),
-              child: const Icon(
-                Icons.play_circle_filled_rounded,
-                color: Colors.white,
-                size: 38,
-              ),
-            ),
+            const BrandLogo(size: 72, borderRadius: 20),
             const SizedBox(height: 18),
             const Text(
               '轻舟影院',
