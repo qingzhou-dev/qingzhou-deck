@@ -37,6 +37,7 @@ class BrandLogo extends StatelessWidget {
           width: size,
           height: size,
           fit: BoxFit.cover,
+          gaplessPlayback: true,
         ),
       ),
     );

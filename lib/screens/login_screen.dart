@@ -40,26 +40,21 @@ class _LoginScreenState extends State<LoginScreen> {
         .toString()
         .contains('TestWidgetsFlutterBinding');
     if (!inWidgetTest && !widget.session.hasSavedServerUrl) {
-      _discoverLan(silent: true);
+      _discoverLan();
     }
   }
 
-  Future<void> _discoverLan({bool silent = false}) async {
+  Future<void> _discoverLan() async {
     if (_discoveringLan) return;
     setState(() {
       _discoveringLan = true;
-      if (!silent) {
-        _discoveryAttempted = true;
-      }
     });
     try {
       final list = await widget.session.discoverServers();
       if (!mounted) return;
       setState(() {
         _discoveredServers = list;
-        if (!silent) {
-          _discoveryAttempted = true;
-        }
+        _discoveryAttempted = true;
       });
     } finally {
       if (mounted) {
@@ -87,6 +82,7 @@ class _LoginScreenState extends State<LoginScreen> {
     final url = _serverController.text.trim();
     if (url.isEmpty) {
       setState(() {
+        _serverStatusText = null;
         _errorMessage = '请先输入服务器地址';
       });
       return;
@@ -94,8 +90,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() {
       _checkingServer = true;
-      _errorMessage = null;
-      _serverStatusText ??= '正在测试服务器连接...';
     });
 
     try {
@@ -103,6 +97,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() {
         _needsSetup = needsSetup;
+        _errorMessage = null;
         _serverStatusText = needsSetup
             ? '已连接服务，检测到首次部署：请创建管理员账号'
             : '服务器连接正常，请输入账号密码登录';
@@ -250,23 +245,22 @@ class _LoginScreenState extends State<LoginScreen> {
                                 horizontal: 10,
                                 vertical: 6,
                               ),
-                              minimumSize: Size.zero,
+                              minimumSize: const Size(0, 32),
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
-                            onPressed:
-                                _discoveringLan ? null : () => _discoverLan(),
-                            icon: _discoveringLan
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
+                            onPressed: _discoveringLan ? null : _discoverLan,
+                            icon: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: _discoveringLan
+                                  ? const CircularProgressIndicator(
                                       strokeWidth: 2,
+                                    )
+                                  : const Icon(
+                                      Icons.radar_rounded,
+                                      size: 16,
                                     ),
-                                  )
-                                : const Icon(
-                                    Icons.radar_rounded,
-                                    size: 16,
-                                  ),
+                            ),
                             label: Text(
                               _discoveringLan ? '正在搜索局域网...' : '发现局域网服务',
                               style: const TextStyle(fontSize: 12),
@@ -278,22 +272,22 @@ class _LoginScreenState extends State<LoginScreen> {
                                 horizontal: 10,
                                 vertical: 6,
                               ),
-                              minimumSize: Size.zero,
+                              minimumSize: const Size(0, 32),
                               tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
                             onPressed: _checkingServer ? null : _probeServer,
-                            icon: _checkingServer
-                                ? const SizedBox(
-                                    width: 14,
-                                    height: 14,
-                                    child: CircularProgressIndicator(
+                            icon: SizedBox(
+                              width: 16,
+                              height: 16,
+                              child: _checkingServer
+                                  ? const CircularProgressIndicator(
                                       strokeWidth: 2,
+                                    )
+                                  : const Icon(
+                                      Icons.link_rounded,
+                                      size: 16,
                                     ),
-                                  )
-                                : const Icon(
-                                    Icons.cable_rounded,
-                                    size: 16,
-                                  ),
+                            ),
                             label: Text(
                               _checkingServer ? '正在测试...' : '测试连接',
                               style: const TextStyle(fontSize: 12),
