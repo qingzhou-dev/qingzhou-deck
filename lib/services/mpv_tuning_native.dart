@@ -21,6 +21,8 @@ Future<void> configurePlayerAvSync(Player player) async {
       // Prefer AudioTrack over OpenSL ES for accurate hardware clock A/V sync.
       await platform.setProperty('ao', 'audiotrack,opensles');
     }
+    // Safely negotiate / downmix multi-channel tracks to hardware-supported channels.
+    await platform.setProperty('audio-channels', 'auto-safe');
     await platform.setProperty('video-sync', 'audio');
     await platform.setProperty('autosync', '30');
     await platform.setProperty('hr-seek-framedrop', 'yes');
@@ -49,5 +51,16 @@ Future<void> setMpvHardwareDecoding(Player player, bool enabled) async {
         ? (Platform.isAndroid ? 'mediacodec,mediacodec-copy,no' : 'auto')
         : 'no';
     await platform.setProperty('hwdec', value);
+  } catch (_) {}
+}
+
+Future<void> setMpvStereoDownmix(Player player, bool stereoOnly) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) return;
+  try {
+    await platform.setProperty(
+      'audio-channels',
+      stereoOnly ? 'stereo' : 'auto-safe',
+    );
   } catch (_) {}
 }

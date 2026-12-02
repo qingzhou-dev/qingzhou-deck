@@ -9,3 +9,5 @@ Future<void> configurePlayerAvSync(Player player) async {}
 Future<void> setMpvAudioDelay(Player player, double delaySeconds) async {}
 
 Future<void> setMpvHardwareDecoding(Player player, bool enabled) async {}
+
+Future<void> setMpvStereoDownmix(Player player, bool stereoOnly) async {}

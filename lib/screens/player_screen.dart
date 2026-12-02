@@ -46,6 +46,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   bool _initializing = true;
   String? _error;
+  String? _warningBanner;
+  Timer? _warningDismissTimer;
+  String? _lastWarningKey;
+  DateTime? _lastWarningAt;
   bool _controlsVisible = true;
   Timer? _hideControlsTimer;
   Timer? _heartbeatTimer;
@@ -57,6 +61,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   bool _avSyncConfigured = false;
   double _audioDelaySec = 0.0;
   bool _hardwareDecoding = true;
+  bool _stereoDownmix = false;
   double? _scrubPositionSec;
 
   Duration _position = Duration.zero;
@@ -136,12 +141,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         if (!mounted || !completed) return;
         _sendProgressReport(forceComplete: true);
       }),
-      _player.stream.error.listen((err) {
-        if (!mounted || err.isEmpty) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('播放器警告: $err')),
-        );
-      }),
+      _player.stream.error.listen(_handlePlayerWarning),
     ]);
 
     _heartbeatTimer = Timer.periodic(
@@ -157,8 +157,75 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _scheduleHideControls();
   }
 
+  bool _shouldIgnoreWarning(String raw) {
+    final lower = raw.toLowerCase();
+    // Ignore high-frequency non-fatal demux/decoder packet noise so broken frames don't interrupt playback.
+    const benignFragments = [
+      'error submitting packet to decoder',
+      'invalid data found when processing input',
+      'channel element',
+      'could not find ref with poc',
+      'non-existing pps',
+      'non-existing sps',
+      'decode_slice_header error',
+      'no frame!',
+      'concealing ',
+      'header missing',
+      'corrupt',
+      'frame sync',
+      'reference picture missing',
+      'co located pocs unavailable',
+    ];
+    return benignFragments.any(lower.contains);
+  }
+
+  String _normalizeWarningKey(String raw) {
+    final lower = raw.trim().toLowerCase();
+    if (lower.contains('ao/') ||
+        lower.contains('audiotrack') ||
+        lower.contains('opensles') ||
+        lower.contains('audio')) {
+      return 'audio_warning';
+    }
+    if (lower.contains('hwdec') || lower.contains('mediacodec')) {
+      return 'hwdec_warning';
+    }
+    return lower.replaceAll(RegExp(r'\d+'), '#');
+  }
+
+  void _handlePlayerWarning(String raw) {
+    final msg = raw.trim();
+    if (!mounted || msg.isEmpty || _shouldIgnoreWarning(msg)) return;
+
+    final now = DateTime.now();
+    final key = _normalizeWarningKey(msg);
+    if (_lastWarningAt != null) {
+      final elapsed = now.difference(_lastWarningAt!);
+      if (key == _lastWarningKey && elapsed < const Duration(seconds: 15)) {
+        return;
+      }
+      if (elapsed < const Duration(seconds: 4)) {
+        return;
+      }
+    }
+
+    _lastWarningKey = key;
+    _lastWarningAt = now;
+    _warningDismissTimer?.cancel();
+    final friendlyText = key == 'audio_warning'
+        ? '音频输出异常（可在底栏「音轨」开启立体声兼容模式）：$msg'
+        : '播放器提示：$msg';
+    setState(() => _warningBanner = friendlyText);
+    _warningDismissTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted) {
+        setState(() => _warningBanner = null);
+      }
+    });
+  }
+
   @override
   void dispose() {
+    _warningDismissTimer?.cancel();
     _hideControlsTimer?.cancel();
     _heartbeatTimer?.cancel();
     _sendProgressReport();
@@ -232,6 +299,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (!_hardwareDecoding) {
         await setMpvHardwareDecoding(_player, false);
+      }
+      if (_stereoDownmix) {
+        await setMpvStereoDownmix(_player, true);
       }
 
       // Auto-load default external subtitle if present.
@@ -398,68 +468,92 @@ class _PlayerScreenState extends State<PlayerScreen> {
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
-      builder: (ctx) => SafeArea(
-        child: ListView(
-          shrinkWrap: true,
-          padding: const EdgeInsets.symmetric(vertical: 12),
-          children: [
-            const Padding(
-              padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
-              child: Text(
-                '选择音轨',
-                style: TextStyle(
-                  color: AppColors.textPrimary,
-                  fontSize: 16,
-                  fontWeight: FontWeight.w700,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setSheetState) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  '选择音轨与音频设置',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
                 ),
               ),
-            ),
-            if (embedded.isEmpty)
-              const Padding(
-                padding: EdgeInsets.all(20),
-                child: Text(
-                  '暂无可切换音轨',
-                  style: TextStyle(color: AppColors.textSecondary),
-                ),
-              )
-            else
-              for (final track in embedded)
-                ListTile(
-                  leading: Icon(
-                    _activeTrack.audio.id == track.id
-                        ? Icons.radio_button_checked
-                        : Icons.radio_button_off,
-                    color: _activeTrack.audio.id == track.id
-                        ? AppColors.primary
-                        : AppColors.textSecondary,
+              if (embedded.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(
+                    '暂无可切换音轨',
+                    style: TextStyle(color: AppColors.textSecondary),
                   ),
-                  title: Text(
-                    [
-                      if (track.title != null && track.title!.isNotEmpty)
-                        track.title!,
-                      if (track.language != null && track.language!.isNotEmpty)
-                        track.language!.toUpperCase(),
-                      if (track.codec != null && track.codec!.isNotEmpty)
-                        track.codec!.toUpperCase(),
-                    ].join(' · ').isEmpty
-                        ? '音轨 ${track.id}'
-                        : [
-                            if (track.title != null && track.title!.isNotEmpty)
-                              track.title!,
-                            if (track.language != null &&
-                                track.language!.isNotEmpty)
-                              track.language!.toUpperCase(),
-                            if (track.codec != null && track.codec!.isNotEmpty)
-                              track.codec!.toUpperCase(),
-                          ].join(' · '),
-                    style: const TextStyle(color: AppColors.textPrimary),
+                )
+              else
+                for (final track in embedded)
+                  ListTile(
+                    leading: Icon(
+                      _activeTrack.audio.id == track.id
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                      color: _activeTrack.audio.id == track.id
+                          ? AppColors.primary
+                          : AppColors.textSecondary,
+                    ),
+                    title: Text(
+                      [
+                        if (track.title != null && track.title!.isNotEmpty)
+                          track.title!,
+                        if (track.language != null && track.language!.isNotEmpty)
+                          track.language!.toUpperCase(),
+                        if (track.codec != null && track.codec!.isNotEmpty)
+                          track.codec!.toUpperCase(),
+                      ].join(' · ').isEmpty
+                          ? '音轨 ${track.id}'
+                          : [
+                              if (track.title != null && track.title!.isNotEmpty)
+                                track.title!,
+                              if (track.language != null &&
+                                  track.language!.isNotEmpty)
+                                track.language!.toUpperCase(),
+                              if (track.codec != null && track.codec!.isNotEmpty)
+                                track.codec!.toUpperCase(),
+                            ].join(' · '),
+                      style: const TextStyle(color: AppColors.textPrimary),
+                    ),
+                    onTap: () {
+                      _player.setAudioTrack(track);
+                      Navigator.of(ctx).pop();
+                    },
                   ),
-                  onTap: () {
-                    _player.setAudioTrack(track);
-                    Navigator.of(ctx).pop();
-                  },
+              const Divider(height: 16, color: Colors.white12),
+              SwitchListTile(
+                contentPadding: const EdgeInsets.symmetric(horizontal: 20),
+                title: const Text(
+                  '立体声兼容输出',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w600,
+                  ),
                 ),
-          ],
+                subtitle: const Text(
+                  '播放 5.1/7.1 多声道片源时若出现音频告警或无声，可开启强制混音为双声道',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+                value: _stereoDownmix,
+                onChanged: (v) async {
+                  setState(() => _stereoDownmix = v);
+                  setSheetState(() {});
+                  await setMpvStereoDownmix(_player, v);
+                },
+              ),
+            ],
+          ),
         ),
       ),
     );
@@ -817,6 +911,70 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   if (_initializing || (_buffering && _error == null))
                     const Center(
                       child: CircularProgressIndicator(color: AppColors.primary),
+                    ),
+                  if (_warningBanner != null && _error == null)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + 56,
+                      left: 20,
+                      right: 20,
+                      child: Center(
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(maxWidth: 560),
+                          child: Material(
+                            color: Colors.transparent,
+                            child: Container(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 8,
+                              ),
+                              decoration: BoxDecoration(
+                                color: const Color(0xD91A1D26),
+                                borderRadius: BorderRadius.circular(10),
+                                border: Border.all(
+                                  color: Colors.amberAccent.withValues(alpha: 0.45),
+                                ),
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.warning_amber_rounded,
+                                    color: Colors.amberAccent,
+                                    size: 16,
+                                  ),
+                                  const SizedBox(width: 8),
+                                  Flexible(
+                                    child: Text(
+                                      _warningBanner!,
+                                      maxLines: 2,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: const TextStyle(
+                                        color: Colors.white,
+                                        fontSize: 12,
+                                      ),
+                                    ),
+                                  ),
+                                  const SizedBox(width: 6),
+                                  InkWell(
+                                    onTap: () {
+                                      _warningDismissTimer?.cancel();
+                                      setState(() => _warningBanner = null);
+                                    },
+                                    child: const Padding(
+                                      padding: EdgeInsets.all(2),
+                                      child: Icon(
+                                        Icons.close_rounded,
+                                        color: Colors.white70,
+                                        size: 15,
+                                      ),
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
                     ),
                   if (_error != null)
                     Center(
