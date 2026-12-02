@@ -131,6 +131,69 @@ void main() {
     expect(find.text('http://192.168.1.88:8090'), findsWidgets);
     expect(find.text('服务器连接正常，请输入账号密码登录'), findsOneWidget);
   });
+
+  testWidgets('LoginScreen shows top toast on 401 and dialog on 429 lockout', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final session = _FakeAuthErrorSession();
+
+    await tester.pumpWidget(QingzhouDeckApp(session: session));
+    await tester.pumpAndSettle();
+
+    await tester.enterText(
+      find.byType(TextFormField).at(1),
+      'admin',
+    );
+    await tester.enterText(
+      find.byType(TextFormField).at(2),
+      'wrong-pw',
+    );
+
+    // First attempt -> 401 triggers top toast without status code prefix
+    await tester.tap(find.text('登录影院'));
+    await tester.pumpAndSettle();
+    expect(find.text('用户名或密码错误（还剩 4 次尝试机会）'), findsOneWidget);
+
+    // Second attempt -> 429 triggers AlertDialog
+    session.nextStatus = 429;
+    await tester.tap(find.text('登录影院'));
+    await tester.pumpAndSettle();
+    expect(find.text('登录暂时受限'), findsOneWidget);
+    expect(find.text('连续登录失败次数过多，该 IP 已被锁定 10 分钟'), findsOneWidget);
+    await tester.tap(find.text('我知道了'));
+    await tester.pumpAndSettle();
+    expect(find.text('登录暂时受限'), findsNothing);
+  });
+}
+
+class _FakeAuthErrorSession extends SessionController {
+  int nextStatus = 401;
+
+  @override
+  bool get initialized => true;
+
+  @override
+  bool get isRestoring => false;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<bool> checkServerAndNeedsSetup(String serverUrlInput) async => false;
+
+  @override
+  Future<void> login({
+    required String serverUrlInput,
+    required String username,
+    required String password,
+    bool isSetup = false,
+  }) async {
+    if (nextStatus == 429) {
+      throw const ApiException(429, '连续登录失败次数过多，该 IP 已被锁定 10 分钟');
+    }
+    throw const ApiException(401, '用户名或密码错误（还剩 4 次尝试机会）');
+  }
 }
 
 class _FakeDiscoverySession extends SessionController {

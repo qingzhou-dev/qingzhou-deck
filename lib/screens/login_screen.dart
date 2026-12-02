@@ -1,9 +1,14 @@
+import 'dart:async';
+
 import 'package:material_ui/material_ui.dart';
 
+import '../services/api_client.dart';
 import '../services/lan_discovery.dart';
 import '../state/session_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_logo.dart';
+
+enum _ToastKind { info, success, warning, error }
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key, required this.session});
@@ -22,12 +27,12 @@ class _LoginScreenState extends State<LoginScreen> {
 
   bool _checkingServer = false;
   bool _discoveringLan = false;
-  bool _discoveryAttempted = false;
   bool _submitting = false;
   bool _obscurePassword = true;
   bool? _needsSetup;
-  String? _serverStatusText;
-  String? _errorMessage;
+  String? _toastMessage;
+  _ToastKind _toastKind = _ToastKind.info;
+  Timer? _toastTimer;
   List<DiscoveredServer> _discoveredServers = const [];
 
   @override
@@ -35,13 +40,80 @@ class _LoginScreenState extends State<LoginScreen> {
     super.initState();
     _serverController = TextEditingController(text: widget.session.serverUrl);
     _restoreLastUsername();
-    _errorMessage = widget.session.sessionExpiredMessage;
+    final expiredMsg = widget.session.sessionExpiredMessage;
+    if (expiredMsg != null && expiredMsg.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) {
+          _showTopToast(expiredMsg, kind: _ToastKind.warning);
+        }
+      });
+    }
     final inWidgetTest = WidgetsBinding.instance.runtimeType
         .toString()
         .contains('TestWidgetsFlutterBinding');
     if (!inWidgetTest && !widget.session.hasSavedServerUrl) {
       _discoverLan();
     }
+  }
+
+  void _showTopToast(
+    String message, {
+    _ToastKind kind = _ToastKind.info,
+    Duration duration = const Duration(seconds: 4),
+  }) {
+    _toastTimer?.cancel();
+    setState(() {
+      _toastMessage = message;
+      _toastKind = kind;
+    });
+    _toastTimer = Timer(duration, () {
+      if (mounted) {
+        setState(() => _toastMessage = null);
+      }
+    });
+  }
+
+  void _dismissToast() {
+    _toastTimer?.cancel();
+    setState(() => _toastMessage = null);
+  }
+
+  Future<void> _showLockoutDialog(String message) async {
+    if (!mounted) return;
+    await showDialog<void>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: AppColors.surfaceElevated,
+        icon: const Icon(
+          Icons.lock_clock_rounded,
+          color: AppColors.danger,
+          size: 36,
+        ),
+        title: const Text(
+          '登录暂时受限',
+          style: TextStyle(color: AppColors.textPrimary),
+        ),
+        content: Text(
+          message,
+          style: const TextStyle(color: AppColors.textSecondary, height: 1.5),
+        ),
+        actions: [
+          FilledButton(
+            onPressed: () => Navigator.of(ctx).pop(),
+            child: const Text('我知道了'),
+          ),
+        ],
+      ),
+    );
+  }
+
+  void _handleRequestError(Object e) {
+    if (e is ApiException && e.statusCode == 429) {
+      _dismissToast();
+      unawaited(_showLockoutDialog(e.message));
+      return;
+    }
+    _showTopToast(e.toString(), kind: _ToastKind.error);
   }
 
   Future<void> _discoverLan() async {
@@ -54,8 +126,18 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() {
         _discoveredServers = list;
-        _discoveryAttempted = true;
       });
+      if (list.isEmpty) {
+        _showTopToast(
+          '未在局域网发现服务端（需同网段并开放 UDP 8091）',
+          kind: _ToastKind.warning,
+        );
+      } else {
+        _showTopToast(
+          '已发现 ${list.length} 个局域网服务端，点击标签即可填入',
+          kind: _ToastKind.success,
+        );
+      }
     } finally {
       if (mounted) {
         setState(() => _discoveringLan = false);
@@ -72,6 +154,7 @@ class _LoginScreenState extends State<LoginScreen> {
 
   @override
   void dispose() {
+    _toastTimer?.cancel();
     _serverController.dispose();
     _usernameController.dispose();
     _passwordController.dispose();
@@ -81,10 +164,7 @@ class _LoginScreenState extends State<LoginScreen> {
   Future<void> _probeServer() async {
     final url = _serverController.text.trim();
     if (url.isEmpty) {
-      setState(() {
-        _serverStatusText = null;
-        _errorMessage = '请先输入服务器地址';
-      });
+      _showTopToast('请先输入服务器地址', kind: _ToastKind.warning);
       return;
     }
 
@@ -97,18 +177,19 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() {
         _needsSetup = needsSetup;
-        _errorMessage = null;
-        _serverStatusText = needsSetup
-            ? '已连接服务，检测到首次部署：请创建管理员账号'
-            : '服务器连接正常，请输入账号密码登录';
       });
+      _showTopToast(
+        needsSetup
+            ? '已连接服务，检测到首次部署：请创建管理员账号'
+            : '服务器连接正常，请输入账号密码登录',
+        kind: _ToastKind.success,
+      );
     } catch (e) {
       if (!mounted) return;
       setState(() {
         _needsSetup = null;
-        _serverStatusText = null;
-        _errorMessage = e.toString();
       });
+      _handleRequestError(e);
     } finally {
       if (mounted) {
         setState(() => _checkingServer = false);
@@ -121,7 +202,6 @@ class _LoginScreenState extends State<LoginScreen> {
 
     setState(() {
       _submitting = true;
-      _errorMessage = null;
     });
 
     try {
@@ -136,9 +216,7 @@ class _LoginScreenState extends State<LoginScreen> {
       );
     } catch (e) {
       if (!mounted) return;
-      setState(() {
-        _errorMessage = e.toString();
-      });
+      _handleRequestError(e);
     } finally {
       if (mounted) {
         setState(() => _submitting = false);
@@ -162,9 +240,12 @@ class _LoginScreenState extends State<LoginScreen> {
             ],
           ),
         ),
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(24),
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            Center(
+              child: SingleChildScrollView(
+                padding: const EdgeInsets.all(24),
             child: ConstrainedBox(
               constraints: const BoxConstraints(maxWidth: 440),
               child: Container(
@@ -295,18 +376,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           ),
                         ],
                       ),
-                      if (_discoveryAttempted &&
-                          !_discoveringLan &&
-                          _discoveredServers.isEmpty) ...[
-                        const SizedBox(height: 4),
-                        const Text(
-                          '未发现服务端（需与服务端处于同一局域网并开放 UDP 8091）',
-                          style: TextStyle(
-                            color: AppColors.textMuted,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ],
                       if (_discoveredServers.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Wrap(
@@ -331,34 +400,6 @@ class _LoginScreenState extends State<LoginScreen> {
                                   _probeServer();
                                 },
                               ),
-                          ],
-                        ),
-                      ],
-                      if (_serverStatusText != null) ...[
-                        const SizedBox(height: 8),
-                        Row(
-                          children: [
-                            Icon(
-                              _checkingServer
-                                  ? Icons.sync_rounded
-                                  : Icons.check_circle_outline_rounded,
-                              size: 16,
-                              color: _checkingServer
-                                  ? AppColors.textSecondary
-                                  : AppColors.success,
-                            ),
-                            const SizedBox(width: 6),
-                            Expanded(
-                              child: Text(
-                                _serverStatusText!,
-                                style: TextStyle(
-                                  color: _checkingServer
-                                      ? AppColors.textSecondary
-                                      : AppColors.success,
-                                  fontSize: 12,
-                                ),
-                              ),
-                            ),
                           ],
                         ),
                       ],
@@ -409,38 +450,6 @@ class _LoginScreenState extends State<LoginScreen> {
                           return null;
                         },
                       ),
-                      if (_errorMessage != null) ...[
-                        const SizedBox(height: 14),
-                        Container(
-                          padding: const EdgeInsets.all(12),
-                          decoration: BoxDecoration(
-                            color: AppColors.danger.withValues(alpha: 0.14),
-                            borderRadius: BorderRadius.circular(10),
-                            border: Border.all(
-                              color: AppColors.danger.withValues(alpha: 0.4),
-                            ),
-                          ),
-                          child: Row(
-                            children: [
-                              const Icon(
-                                Icons.error_outline_rounded,
-                                color: AppColors.danger,
-                                size: 18,
-                              ),
-                              const SizedBox(width: 8),
-                              Expanded(
-                                child: Text(
-                                  _errorMessage!,
-                                  style: const TextStyle(
-                                    color: AppColors.danger,
-                                    fontSize: 13,
-                                  ),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ),
-                      ],
                       const SizedBox(height: 22),
                       FilledButton(
                         onPressed: _submitting ? null : _submit,
@@ -461,6 +470,108 @@ class _LoginScreenState extends State<LoginScreen> {
               ),
             ),
           ),
+        ),
+        if (_toastMessage != null)
+          Positioned(
+            top: 12,
+            left: 16,
+            right: 16,
+            child: SafeArea(
+              child: Center(
+                child: ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 480),
+                  child: _LoginToastBanner(
+                    message: _toastMessage!,
+                    kind: _toastKind,
+                    onDismiss: _dismissToast,
+                  ),
+                ),
+              ),
+            ),
+          ),
+      ],
+    ),
+    ),
+    );
+  }
+}
+
+class _LoginToastBanner extends StatelessWidget {
+  const _LoginToastBanner({
+    required this.message,
+    required this.kind,
+    required this.onDismiss,
+  });
+
+  final String message;
+  final _ToastKind kind;
+  final VoidCallback onDismiss;
+
+  @override
+  Widget build(BuildContext context) {
+    final Color accent;
+    final IconData icon;
+    switch (kind) {
+      case _ToastKind.success:
+        accent = AppColors.success;
+        icon = Icons.check_circle_outline_rounded;
+      case _ToastKind.warning:
+        accent = AppColors.accentGold;
+        icon = Icons.info_outline_rounded;
+      case _ToastKind.error:
+        accent = AppColors.danger;
+        icon = Icons.error_outline_rounded;
+      case _ToastKind.info:
+        accent = AppColors.primary;
+        icon = Icons.info_outline_rounded;
+    }
+
+    return Material(
+      color: Colors.transparent,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+        decoration: BoxDecoration(
+          color: AppColors.surfaceElevated.withValues(alpha: 0.96),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: accent.withValues(alpha: 0.65)),
+          boxShadow: [
+            BoxShadow(
+              color: Colors.black.withValues(alpha: 0.45),
+              blurRadius: 18,
+              offset: const Offset(0, 8),
+            ),
+          ],
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(icon, color: accent, size: 18),
+            const SizedBox(width: 8),
+            Flexible(
+              child: Text(
+                message,
+                maxLines: 3,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 13,
+                ),
+              ),
+            ),
+            const SizedBox(width: 6),
+            InkWell(
+              borderRadius: BorderRadius.circular(12),
+              onTap: onDismiss,
+              child: const Padding(
+                padding: EdgeInsets.all(2),
+                child: Icon(
+                  Icons.close_rounded,
+                  color: AppColors.textSecondary,
+                  size: 16,
+                ),
+              ),
+            ),
+          ],
         ),
       ),
     );
