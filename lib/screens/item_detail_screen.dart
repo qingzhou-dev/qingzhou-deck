@@ -73,7 +73,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         if (silent && prevSeasonIdx < detail.children.length) {
           _selectedSeasonIdx = prevSeasonIdx;
         } else {
-          final regularIdx = detail.children.indexWhere((s) => s.seasonNumber > 0);
+          final regularIdx =
+              detail.children.indexWhere((s) => s.seasonNumber > 0);
           _selectedSeasonIdx = regularIdx >= 0 ? regularIdx : 0;
         }
         await _loadSeason(
@@ -184,7 +185,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     if (d == null) return;
     final sources = d.playableSources;
     if (sources.isEmpty) {
-      if (d.item.isSeries && _seasonDetail != null && _seasonDetail!.children.isNotEmpty) {
+      if (d.item.isSeries &&
+          _seasonDetail != null &&
+          _seasonDetail!.children.isNotEmpty) {
         final eps = _seasonDetail!.children;
         final changed = await AppRoutes.playItemById(
           context,
@@ -227,44 +230,91 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         Navigator.of(context).pop(_hasMutations);
       },
       child: Scaffold(
-        extendBodyBehindAppBar: true,
-        appBar: AppBar(
-          title: Text(title, maxLines: 1, overflow: TextOverflow.ellipsis),
-          backgroundColor: AppColors.bg.withValues(alpha: 0.45),
-        ),
+        backgroundColor: AppColors.bg,
         body: _loading
-            ? const Center(child: CircularProgressIndicator())
+            ? Scaffold(
+                appBar: AppBar(title: Text(title)),
+                body: const Center(child: CircularProgressIndicator()),
+              )
             : _error != null
-                ? ErrorStateView(message: _error!, onRetry: _load)
+                ? Scaffold(
+                    appBar: AppBar(title: Text(title)),
+                    body: ErrorStateView(message: _error!, onRetry: _load),
+                  )
                 : _detail == null
-                    ? const EmptyStateView(
-                        icon: Icons.movie_outlined,
-                        title: '未找到条目信息',
+                    ? Scaffold(
+                        appBar: AppBar(title: Text(title)),
+                        body: const EmptyStateView(
+                          icon: Icons.movie_outlined,
+                          title: '未找到条目信息',
+                        ),
                       )
-                    : _buildContent(_detail!),
+                    : _buildDetailScrollView(_detail!),
       ),
     );
   }
 
-  Widget _buildContent(ItemDetail detail) {
+  Widget _buildDetailScrollView(ItemDetail detail) {
     final item = detail.item;
     final ud = detail.userData;
     final sources = detail.playableSources;
     final selectedSource = sources.isNotEmpty
         ? sources[_selectedSourceIdx.clamp(0, sources.length - 1)]
         : null;
+    final isWide = MediaQuery.sizeOf(context).width >= 720;
+    final backdrop = item.backdropPath.isNotEmpty
+        ? item.backdropPath
+        : item.posterPath;
 
     return RefreshIndicator(
-      onRefresh: _load,
-      child: ListView(
-        padding: const EdgeInsets.only(bottom: 48),
-        children: [
-          _buildHeroHeader(detail, selectedSource),
-          Padding(
-            padding: const EdgeInsets.fromLTRB(20, 20, 20, 0),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
+      onRefresh: () => _load(silent: true),
+      child: CustomScrollView(
+        key: PageStorageKey<String>('item_detail_${widget.itemId}'),
+        slivers: [
+          SliverAppBar(
+            pinned: true,
+            backgroundColor: AppColors.bg,
+            surfaceTintColor: Colors.transparent,
+            expandedHeight: isWide ? 260 : 200,
+            title: Text(
+              item.title,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+            ),
+            flexibleSpace: FlexibleSpaceBar(
+              collapseMode: CollapseMode.parallax,
+              background: Stack(
+                fit: StackFit.expand,
+                children: [
+                  DockImage(
+                    api: widget.session.api,
+                    imagePath: backdrop,
+                    size: 'orig',
+                    placeholderTitle: item.title,
+                  ),
+                  Container(
+                    decoration: BoxDecoration(
+                      gradient: LinearGradient(
+                        begin: Alignment.topCenter,
+                        end: Alignment.bottomCenter,
+                        colors: [
+                          AppColors.bg.withValues(alpha: 0.55),
+                          AppColors.bg.withValues(alpha: 0.2),
+                          AppColors.bg,
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+          SliverPadding(
+            padding: const EdgeInsets.fromLTRB(20, 12, 20, 48),
+            sliver: SliverList(
+              delegate: SliverChildListDelegate([
+                _buildInfoHeader(detail, selectedSource, isWide: isWide),
+                const SizedBox(height: 22),
                 if (item.overview.isNotEmpty) ...[
                   const Text(
                     '剧情简介',
@@ -317,7 +367,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                       fontSize: 12,
                     ),
                   ),
-              ],
+              ]),
             ),
           ),
         ],
@@ -325,13 +375,13 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     );
   }
 
-  Widget _buildHeroHeader(ItemDetail detail, MediaSource? selectedSource) {
+  Widget _buildInfoHeader(
+    ItemDetail detail,
+    MediaSource? selectedSource, {
+    required bool isWide,
+  }) {
     final item = detail.item;
     final ud = detail.userData;
-    final isWide = MediaQuery.sizeOf(context).width >= 720;
-    final backdrop = item.backdropPath.isNotEmpty
-        ? item.backdropPath
-        : item.posterPath;
 
     final canPlayDirectly = selectedSource != null ||
         (item.isSeries &&
@@ -342,216 +392,200 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         ? '继续观看 ${formatDurationSec(ud.positionSec)}'
         : (item.isSeries ? '播放剧集' : '立即播放');
 
-    return SizedBox(
-      height: isWide ? 430 : 480,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          DockImage(
-            api: widget.session.api,
-            imagePath: backdrop,
-            size: 'orig',
-            placeholderTitle: item.title,
-          ),
-          Container(
-            decoration: BoxDecoration(
-              gradient: LinearGradient(
-                begin: Alignment.topCenter,
-                end: Alignment.bottomCenter,
-                colors: [
-                  AppColors.bg.withValues(alpha: 0.35),
-                  AppColors.bg.withValues(alpha: 0.78),
-                  AppColors.bg,
-                ],
-              ),
-            ),
-          ),
-          SafeArea(
-            bottom: false,
-            child: Padding(
-              padding: const EdgeInsets.fromLTRB(20, 48, 20, 16),
-              child: Row(
-                crossAxisAlignment: CrossAxisAlignment.end,
-                children: [
-                  if (isWide) ...[
-                    Container(
-                      width: 190,
-                      height: 285,
-                      decoration: BoxDecoration(
-                        borderRadius: BorderRadius.circular(14),
-                        border: Border.all(color: AppColors.borderStrong),
-                        boxShadow: [
-                          BoxShadow(
-                            color: Colors.black.withValues(alpha: 0.55),
-                            blurRadius: 24,
-                            offset: const Offset(0, 10),
-                          ),
-                        ],
-                      ),
-                      child: DockImage(
-                        api: widget.session.api,
-                        imagePath: item.posterPath,
-                        size: 'medium',
-                        borderRadius: BorderRadius.circular(13),
-                        placeholderTitle: item.title,
-                      ),
-                    ),
-                    const SizedBox(width: 24),
-                  ],
-                  Expanded(
-                    child: Column(
-                      mainAxisAlignment: MainAxisAlignment.end,
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        if (item.isEpisode)
-                          Padding(
-                            padding: const EdgeInsets.only(bottom: 4),
-                            child: Text(
-                              item.episodeCode,
-                              style: const TextStyle(
-                                color: AppColors.primary,
-                                fontWeight: FontWeight.w700,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ),
-                        Text(
-                          item.title,
-                          maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            color: AppColors.textPrimary,
-                            fontSize: 30,
-                            fontWeight: FontWeight.w800,
-                            height: 1.15,
-                          ),
-                        ),
-                        if (item.originalTitle.isNotEmpty &&
-                            item.originalTitle != item.title) ...[
-                          const SizedBox(height: 4),
-                          Text(
-                            item.originalTitle,
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.textSecondary,
-                              fontSize: 15,
-                            ),
-                          ),
-                        ],
-                        if (item.tagline.isNotEmpty) ...[
-                          const SizedBox(height: 6),
-                          Text(
-                            item.tagline,
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(
-                              color: AppColors.accentGold,
-                              fontSize: 13,
-                              fontStyle: FontStyle.italic,
-                            ),
-                          ),
-                        ],
-                        const SizedBox(height: 10),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 6,
-                          crossAxisAlignment: WrapCrossAlignment.center,
-                          children: [
-                            if (item.year > 0) _MetaTag('${item.year}'),
-                            if (item.runtimeSec > 0)
-                              _MetaTag(formatRuntimeMinutes(item.runtimeSec)),
-                            if (item.rating > 0)
-                              _MetaTag(
-                                '★ ${item.rating.toStringAsFixed(1)}',
-                                color: AppColors.accentGold,
-                              ),
-                            if (selectedSource != null &&
-                                selectedSource.resolutionLabel.isNotEmpty)
-                              _MetaTag(
-                                selectedSource.resolutionLabel,
-                                color: AppColors.primary,
-                              ),
-                            if (selectedSource != null &&
-                                selectedSource.hdrType.isNotEmpty)
-                              _MetaTag(
-                                selectedSource.hdrType,
-                                color: AppColors.accentGold,
-                              ),
-                            if (ud?.isWatched == true)
-                              _MetaTag(
-                                '已看',
-                                color: AppColors.success,
-                              )
-                            else if (ud != null &&
-                                ud.totalEpisodes > 0 &&
-                                ud.watchedEpisodes > 0)
-                              _MetaTag(
-                                '已看 ${ud.watchedEpisodes}/${ud.totalEpisodes} 集',
-                                color: AppColors.primary,
-                              )
-                            else if (ud != null &&
-                                ud.positionSec > 0 &&
-                                ud.durationSec > 0)
-                              _MetaTag(
-                                '已看 ${((ud.positionSec / ud.durationSec) * 100).round().clamp(1, 99)}%',
-                                color: AppColors.primary,
-                              ),
-                            for (final g in detail.genres) _MetaTag(g.name),
-                          ],
-                        ),
-                        const SizedBox(height: 16),
-                        Wrap(
-                          spacing: 10,
-                          runSpacing: 10,
-                          children: [
-                            if (canPlayDirectly)
-                              FilledButton.icon(
-                                onPressed: () => _playCurrentSource(),
-                                icon: const Icon(Icons.play_arrow_rounded),
-                                label: Text(playLabel),
-                              ),
-                            OutlinedButton.icon(
-                              onPressed: _toggleWatched,
-                              icon: Icon(
-                                ud?.isWatched == true
-                                    ? Icons.check_circle_rounded
-                                    : Icons.check_circle_outline_rounded,
-                                color: ud?.isWatched == true
-                                    ? AppColors.success
-                                    : AppColors.textPrimary,
-                                size: 18,
-                              ),
-                              label: Text(
-                                ud?.isWatched == true ? '已观看' : '标为已看',
-                              ),
-                            ),
-                            OutlinedButton.icon(
-                              onPressed: _toggleFavorite,
-                              icon: Icon(
-                                ud?.isFavorite == true
-                                    ? Icons.favorite_rounded
-                                    : Icons.favorite_border_rounded,
-                                color: ud?.isFavorite == true
-                                    ? AppColors.danger
-                                    : AppColors.textPrimary,
-                                size: 18,
-                              ),
-                              label: Text(
-                                ud?.isFavorite == true ? '已收藏' : '收藏',
-                              ),
-                            ),
-                          ],
-                        ),
-                      ],
-                    ),
-                  ),
-                ],
-              ),
-            ),
+    final posterWidth = isWide ? 172.0 : 104.0;
+    final posterHeight = isWide ? 258.0 : 156.0;
+
+    final posterWidget = Container(
+      width: posterWidth,
+      height: posterHeight,
+      decoration: BoxDecoration(
+        borderRadius: BorderRadius.circular(12),
+        border: Border.all(color: AppColors.borderStrong),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.45),
+            blurRadius: 18,
+            offset: const Offset(0, 8),
           ),
         ],
       ),
+      child: DockImage(
+        api: widget.session.api,
+        imagePath: item.posterPath,
+        size: 'medium',
+        borderRadius: BorderRadius.circular(11),
+        placeholderTitle: item.title,
+      ),
+    );
+
+    final titleBlock = Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        if (item.isEpisode)
+          Padding(
+            padding: const EdgeInsets.only(bottom: 4),
+            child: Text(
+              item.episodeCode,
+              style: const TextStyle(
+                color: AppColors.primary,
+                fontWeight: FontWeight.w700,
+                fontSize: 13,
+              ),
+            ),
+          ),
+        Text(
+          item.title,
+          style: TextStyle(
+            color: AppColors.textPrimary,
+            fontSize: isWide ? 28 : 22,
+            fontWeight: FontWeight.w800,
+            height: 1.2,
+          ),
+        ),
+        if (item.originalTitle.isNotEmpty &&
+            item.originalTitle != item.title) ...[
+          const SizedBox(height: 4),
+          Text(
+            item.originalTitle,
+            style: TextStyle(
+              color: AppColors.textSecondary,
+              fontSize: isWide ? 15 : 13,
+            ),
+          ),
+        ],
+        if (item.tagline.isNotEmpty) ...[
+          const SizedBox(height: 6),
+          Text(
+            item.tagline,
+            style: const TextStyle(
+              color: AppColors.accentGold,
+              fontSize: 13,
+              fontStyle: FontStyle.italic,
+            ),
+          ),
+        ],
+      ],
+    );
+
+    final tagsBlock = Wrap(
+      spacing: 8,
+      runSpacing: 6,
+      crossAxisAlignment: WrapCrossAlignment.center,
+      children: [
+        if (item.year > 0) _MetaTag('${item.year}'),
+        if (item.runtimeSec > 0)
+          _MetaTag(formatRuntimeMinutes(item.runtimeSec)),
+        if (item.rating > 0)
+          _MetaTag(
+            '★ ${item.rating.toStringAsFixed(1)}',
+            color: AppColors.accentGold,
+          ),
+        if (selectedSource != null && selectedSource.resolutionLabel.isNotEmpty)
+          _MetaTag(
+            selectedSource.resolutionLabel,
+            color: AppColors.primary,
+          ),
+        if (selectedSource != null && selectedSource.hdrType.isNotEmpty)
+          _MetaTag(
+            selectedSource.hdrType,
+            color: AppColors.accentGold,
+          ),
+        if (ud?.isWatched == true)
+          const _MetaTag(
+            '已看',
+            color: AppColors.success,
+          )
+        else if (ud != null && ud.totalEpisodes > 0 && ud.watchedEpisodes > 0)
+          _MetaTag(
+            '已看 ${ud.watchedEpisodes}/${ud.totalEpisodes} 集',
+            color: AppColors.primary,
+          )
+        else if (ud != null && ud.positionSec > 0 && ud.durationSec > 0)
+          _MetaTag(
+            '已看 ${((ud.positionSec / ud.durationSec) * 100).round().clamp(1, 99)}%',
+            color: AppColors.primary,
+          ),
+        for (final g in detail.genres) _MetaTag(g.name),
+      ],
+    );
+
+    final actionsBlock = Wrap(
+      spacing: 10,
+      runSpacing: 10,
+      children: [
+        if (canPlayDirectly)
+          FilledButton.icon(
+            onPressed: () => _playCurrentSource(),
+            icon: const Icon(Icons.play_arrow_rounded),
+            label: Text(playLabel),
+          ),
+        OutlinedButton.icon(
+          onPressed: _toggleWatched,
+          icon: Icon(
+            ud?.isWatched == true
+                ? Icons.check_circle_rounded
+                : Icons.check_circle_outline_rounded,
+            color: ud?.isWatched == true
+                ? AppColors.success
+                : AppColors.textPrimary,
+            size: 18,
+          ),
+          label: Text(ud?.isWatched == true ? '已观看' : '标为已看'),
+        ),
+        OutlinedButton.icon(
+          onPressed: _toggleFavorite,
+          icon: Icon(
+            ud?.isFavorite == true
+                ? Icons.favorite_rounded
+                : Icons.favorite_border_rounded,
+            color: ud?.isFavorite == true
+                ? AppColors.danger
+                : AppColors.textPrimary,
+            size: 18,
+          ),
+          label: Text(ud?.isFavorite == true ? '已收藏' : '收藏'),
+        ),
+      ],
+    );
+
+    if (isWide) {
+      return Row(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          posterWidget,
+          const SizedBox(width: 24),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                titleBlock,
+                const SizedBox(height: 12),
+                tagsBlock,
+                const SizedBox(height: 18),
+                actionsBlock,
+              ],
+            ),
+          ),
+        ],
+      );
+    }
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            posterWidget,
+            const SizedBox(width: 14),
+            Expanded(child: titleBlock),
+          ],
+        ),
+        const SizedBox(height: 14),
+        tagsBlock,
+        const SizedBox(height: 16),
+        actionsBlock,
+      ],
     );
   }
 
@@ -923,8 +957,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                 child: Row(
                   children: [
                     SizedBox(
-                      width: 128,
-                      height: 72,
+                      width: 118,
+                      height: 68,
                       child: Stack(
                         fit: StackFit.expand,
                         children: [
@@ -967,7 +1001,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                 child: const Icon(
                                   Icons.play_arrow_rounded,
                                   color: Colors.white,
-                                  size: 22,
+                                  size: 20,
                                 ),
                               ),
                             ),
@@ -1012,12 +1046,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                         ],
                       ),
                     ),
-                    const SizedBox(width: 14),
+                    const SizedBox(width: 12),
                     Expanded(
                       child: Column(
                         crossAxisAlignment: CrossAxisAlignment.start,
                         children: [
-                          Row(
+                          Wrap(
+                            spacing: 8,
+                            runSpacing: 2,
+                            crossAxisAlignment: WrapCrossAlignment.center,
                             children: [
                               Text(
                                 ep.episodeCode,
@@ -1027,8 +1064,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                   fontWeight: FontWeight.w700,
                                 ),
                               ),
-                              if (ep.runtimeSec > 0) ...[
-                                const SizedBox(width: 8),
+                              if (ep.runtimeSec > 0)
                                 Text(
                                   formatRuntimeMinutes(ep.runtimeSec),
                                   style: const TextStyle(
@@ -1036,9 +1072,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                     fontSize: 12,
                                   ),
                                 ),
-                              ],
-                              if (ep.userData?.isWatched == true) ...[
-                                const SizedBox(width: 8),
+                              if (ep.userData?.isWatched == true)
                                 const Text(
                                   '已看',
                                   style: TextStyle(
@@ -1046,9 +1080,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                     fontSize: 11,
                                     fontWeight: FontWeight.w600,
                                   ),
-                                ),
-                              ] else if ((ep.userData?.positionSec ?? 0) > 0) ...[
-                                const SizedBox(width: 8),
+                                )
+                              else if ((ep.userData?.positionSec ?? 0) > 0)
                                 Text(
                                   '已播 ${formatDurationSec(ep.userData!.positionSec)}',
                                   style: const TextStyle(
@@ -1057,7 +1090,6 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
-                              ],
                             ],
                           ),
                           const SizedBox(height: 3),
@@ -1115,7 +1147,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         ),
         const SizedBox(height: 12),
         SizedBox(
-          height: 182,
+          height: 192,
           child: ListView.separated(
             scrollDirection: Axis.horizontal,
             itemCount: credits.length,

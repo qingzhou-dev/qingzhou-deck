@@ -8,6 +8,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import 'package:qiangzhou_deck/main.dart';
 import 'package:qiangzhou_deck/models/models.dart';
+import 'package:qiangzhou_deck/screens/item_detail_screen.dart';
 import 'package:qiangzhou_deck/services/api_client.dart';
 import 'package:qiangzhou_deck/state/session_controller.dart';
 
@@ -63,6 +64,41 @@ void main() {
     expect(find.text('全部进度'), findsOneWidget);
     expect(find.text('筛选'), findsOneWidget);
   });
+
+  testWidgets('ItemDetailScreen renders without overlap on narrow mobile viewport', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 740);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final session = _FakeAuthenticatedSession();
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemDetailScreen(
+          session: session,
+          itemId: 99,
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('标为已看'), findsOneWidget);
+    expect(find.text('收藏'), findsOneWidget);
+    expect(find.text('立即播放'), findsOneWidget);
+
+    // Ensure backdrop FlexibleSpaceBar, title, tags, and action buttons do not overlap vertically.
+    final bannerRect = tester.getRect(find.byType(FlexibleSpaceBar));
+    final titleRect = tester.getRect(
+      find.text('一个非常非常长的电影标题用来测试窄屏详情页是否会出现遮挡或重叠问题').last,
+    );
+    final playBtnRect = tester.getRect(find.text('立即播放'));
+    expect(titleRect.top, greaterThanOrEqualTo(bannerRect.bottom));
+    expect(playBtnRect.top, greaterThan(titleRect.bottom));
+  });
 }
 
 class _FakeAuthenticatedSession extends SessionController {
@@ -108,6 +144,47 @@ class _FakeAuthenticatedSession extends SessionController {
               },
             },
           ])),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.url.path == '/api/v1/items/99') {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'item': {
+              'id': 99,
+              'library_id': 1,
+              'item_type': 'movie',
+              'title': '一个非常非常长的电影标题用来测试窄屏详情页是否会出现遮挡或重叠问题',
+              'original_title': 'A Very Long Original Movie Title For Layout Overlap Testing',
+              'tagline': '测试副标题标语在移动端的换行显示效果',
+              'overview': '这是一段用于测试详情页简介展示和滚动布局的剧情介绍。',
+              'year': 2025,
+              'runtime_sec': 7200,
+              'rating': 8.9,
+            },
+            'sources': [
+              {
+                'id': 501,
+                'media_item_id': 99,
+                'source_type': 'file',
+                'source_role': 'main',
+                'rel_path': 'Long.Title.2025.2160p.mkv',
+                'width': 3840,
+                'height': 2160,
+                'video_codec': 'hevc',
+                'hdr_type': 'Dolby Vision',
+              },
+            ],
+            'genres': [
+              {'id': 1, 'name': '科幻'},
+              {'id': 2, 'name': '动作'},
+              {'id': 3, 'name': '冒险'},
+              {'id': 4, 'name': '悬疑'},
+              {'id': 5, 'name': '惊悚'},
+              {'id': 6, 'name': '剧情'},
+            ],
+          })),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
