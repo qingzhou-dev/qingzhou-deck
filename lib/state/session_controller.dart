@@ -5,6 +5,7 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/api_client.dart';
+import '../services/lan_discovery.dart';
 
 class SessionController extends ChangeNotifier {
   static const _keyServerUrl = 'dock_server_url';
@@ -22,6 +23,7 @@ class SessionController extends ChangeNotifier {
   List<Library> _libraries = const [];
   bool _initialized = false;
   bool _isRestoring = false;
+  bool _hasSavedServerUrl = false;
   String? _sessionExpiredMessage;
 
   DockApiClient get api {
@@ -43,7 +45,10 @@ class SessionController extends ChangeNotifier {
       _accessToken != null && _accessToken!.isNotEmpty && _user != null;
   bool get initialized => _initialized;
   bool get isRestoring => _isRestoring;
+  bool get hasSavedServerUrl => _hasSavedServerUrl;
   String? get sessionExpiredMessage => _sessionExpiredMessage;
+
+  Future<List<DiscoveredServer>> discoverServers() => discoverLanServers();
 
   void clearSessionMessage() {
     if (_sessionExpiredMessage != null) {
@@ -63,6 +68,7 @@ class SessionController extends ChangeNotifier {
       final savedToken = prefs.getString(_keyAccessToken);
       if (savedUrl != null && savedUrl.trim().isNotEmpty) {
         _serverUrl = DockApiClient.normalizeBaseUrl(savedUrl);
+        _hasSavedServerUrl = true;
       }
       _accessToken = savedToken;
       _rebuildClient();

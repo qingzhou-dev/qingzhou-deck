@@ -10,6 +10,7 @@ import 'package:qiangzhou_deck/main.dart';
 import 'package:qiangzhou_deck/models/models.dart';
 import 'package:qiangzhou_deck/screens/item_detail_screen.dart';
 import 'package:qiangzhou_deck/services/api_client.dart';
+import 'package:qiangzhou_deck/services/lan_discovery.dart';
 import 'package:qiangzhou_deck/state/session_controller.dart';
 
 void main() {
@@ -106,6 +107,59 @@ void main() {
     expect(titleRect.top, greaterThanOrEqualTo(bannerRect.bottom));
     expect(playBtnRect.top, greaterThan(titleRect.bottom));
   });
+
+  testWidgets('LoginScreen LAN discovery button populates server URL on tap', (
+    WidgetTester tester,
+  ) async {
+    SharedPreferences.setMockInitialValues({});
+    final session = _FakeDiscoverySession();
+
+    await tester.pumpWidget(QingzhouDeckApp(session: session));
+    await tester.pumpAndSettle();
+
+    expect(find.text('发现局域网服务'), findsOneWidget);
+    await tester.tap(find.text('发现局域网服务'));
+    await tester.pumpAndSettle();
+
+    expect(
+      find.text('NAS.local · http://192.168.1.88:8090'),
+      findsOneWidget,
+    );
+    await tester.tap(find.text('NAS.local · http://192.168.1.88:8090'));
+    await tester.pumpAndSettle();
+
+    expect(find.text('http://192.168.1.88:8090'), findsWidgets);
+    expect(find.text('服务器连接正常，请输入账号密码登录'), findsOneWidget);
+  });
+}
+
+class _FakeDiscoverySession extends SessionController {
+  @override
+  bool get initialized => true;
+
+  @override
+  bool get isRestoring => false;
+
+  @override
+  Future<void> init() async {}
+
+  @override
+  Future<List<DiscoveredServer>> discoverServers() async {
+    return const [
+      DiscoveredServer(
+        hostname: 'NAS.local',
+        url: 'http://192.168.1.88:8090',
+        httpPort: 8090,
+        addresses: ['192.168.1.88'],
+        needsSetup: false,
+      ),
+    ];
+  }
+
+  @override
+  Future<bool> checkServerAndNeedsSetup(String serverUrlInput) async {
+    return false;
+  }
 }
 
 class _FakeAuthenticatedSession extends SessionController {

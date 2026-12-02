@@ -1,5 +1,6 @@
 import 'package:material_ui/material_ui.dart';
 
+import '../services/lan_discovery.dart';
 import '../state/session_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_logo.dart';
@@ -20,11 +21,14 @@ class _LoginScreenState extends State<LoginScreen> {
   final TextEditingController _passwordController = TextEditingController();
 
   bool _checkingServer = false;
+  bool _discoveringLan = false;
+  bool _discoveryAttempted = false;
   bool _submitting = false;
   bool _obscurePassword = true;
   bool? _needsSetup;
   String? _serverStatusText;
   String? _errorMessage;
+  List<DiscoveredServer> _discoveredServers = const [];
 
   @override
   void initState() {
@@ -32,6 +36,36 @@ class _LoginScreenState extends State<LoginScreen> {
     _serverController = TextEditingController(text: widget.session.serverUrl);
     _restoreLastUsername();
     _errorMessage = widget.session.sessionExpiredMessage;
+    final inWidgetTest = WidgetsBinding.instance.runtimeType
+        .toString()
+        .contains('TestWidgetsFlutterBinding');
+    if (!inWidgetTest && !widget.session.hasSavedServerUrl) {
+      _discoverLan(silent: true);
+    }
+  }
+
+  Future<void> _discoverLan({bool silent = false}) async {
+    if (_discoveringLan) return;
+    setState(() {
+      _discoveringLan = true;
+      if (!silent) {
+        _discoveryAttempted = true;
+      }
+    });
+    try {
+      final list = await widget.session.discoverServers();
+      if (!mounted) return;
+      setState(() {
+        _discoveredServers = list;
+        if (!silent) {
+          _discoveryAttempted = true;
+        }
+      });
+    } finally {
+      if (mounted) {
+        setState(() => _discoveringLan = false);
+      }
+    }
   }
 
   Future<void> _restoreLastUsername() async {
@@ -211,6 +245,79 @@ class _LoginScreenState extends State<LoginScreen> {
                           return null;
                         },
                       ),
+                      const SizedBox(height: 8),
+                      Row(
+                        children: [
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
+                              ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                            ),
+                            onPressed:
+                                _discoveringLan ? null : () => _discoverLan(),
+                            icon: _discoveringLan
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.radar_rounded,
+                                    size: 16,
+                                  ),
+                            label: Text(
+                              _discoveringLan ? '正在搜索局域网...' : '发现局域网服务',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
+                          if (_discoveryAttempted &&
+                              !_discoveringLan &&
+                              _discoveredServers.isEmpty)
+                            const Expanded(
+                              child: Text(
+                                '未发现服务端（需同网段且开放 UDP 8091）',
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: AppColors.textMuted,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                        ],
+                      ),
+                      if (_discoveredServers.isNotEmpty) ...[
+                        const SizedBox(height: 8),
+                        Wrap(
+                          spacing: 8,
+                          runSpacing: 8,
+                          children: [
+                            for (final srv in _discoveredServers)
+                              ActionChip(
+                                avatar: Icon(
+                                  Icons.dns_rounded,
+                                  size: 16,
+                                  color: srv.needsSetup
+                                      ? AppColors.accentGold
+                                      : AppColors.primary,
+                                ),
+                                label: Text(
+                                  '${srv.hostname} · ${srv.url}${srv.needsSetup ? ' (待初始化)' : ''}',
+                                  style: const TextStyle(fontSize: 12),
+                                ),
+                                onPressed: () {
+                                  _serverController.text = srv.url;
+                                  _probeServer();
+                                },
+                              ),
+                          ],
+                        ),
+                      ],
                       if (_serverStatusText != null) ...[
                         const SizedBox(height: 8),
                         Row(

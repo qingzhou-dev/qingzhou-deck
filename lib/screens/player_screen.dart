@@ -53,6 +53,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Offset? _doubleTapLocalPos;
   int _doubleTapSeekDelta = 0;
   Timer? _doubleTapFeedbackTimer;
+  bool _screenLocked = false;
+  bool _lockButtonVisible = true;
+  Timer? _lockHintTimer;
+  bool? _forcedLandscape;
   bool _controlsVisible = true;
   Timer? _hideControlsTimer;
   Timer? _heartbeatTimer;
@@ -81,6 +85,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   @override
   void initState() {
     super.initState();
+    _enterImmersiveMode();
     _detail = widget.detail;
     _activeSource = widget.initialSource;
     _activeBdmvFile = widget.initialBdmvFile;
@@ -226,8 +231,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  void _enterImmersiveMode() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
+  }
+
+  void _exitImmersiveMode() {
+    SystemChrome.setPreferredOrientations(const []);
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  }
+
   @override
   void dispose() {
+    _exitImmersiveMode();
+    _lockHintTimer?.cancel();
     _doubleTapFeedbackTimer?.cancel();
     _warningDismissTimer?.cancel();
     _hideControlsTimer?.cancel();
@@ -414,7 +430,81 @@ class _PlayerScreenState extends State<PlayerScreen> {
     });
   }
 
+  void _scheduleHideLockButton() {
+    _lockHintTimer?.cancel();
+    _lockHintTimer = Timer(const Duration(seconds: 3), () {
+      if (mounted && _screenLocked) {
+        setState(() => _lockButtonVisible = false);
+      }
+    });
+  }
+
+  void _revealLockButtonBriefly() {
+    setState(() => _lockButtonVisible = true);
+    _scheduleHideLockButton();
+  }
+
+  Future<void> _applyOrientationPreference({bool? targetLandscape}) async {
+    final pref = targetLandscape ?? _forcedLandscape;
+    try {
+      if (pref == null) {
+        await SystemChrome.setPreferredOrientations(const []);
+      } else if (pref) {
+        await SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.landscapeLeft,
+          DeviceOrientation.landscapeRight,
+        ]);
+      } else {
+        await SystemChrome.setPreferredOrientations(const [
+          DeviceOrientation.portraitUp,
+        ]);
+      }
+    } catch (_) {}
+  }
+
+  Future<void> _toggleOrientation() async {
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
+    final targetLandscape = !isLandscape;
+    _forcedLandscape = targetLandscape;
+    await _applyOrientationPreference(targetLandscape: targetLandscape);
+    _scheduleHideControls();
+  }
+
+  Future<void> _toggleScreenLock() async {
+    if (!_screenLocked) {
+      final isLandscape =
+          MediaQuery.orientationOf(context) == Orientation.landscape;
+      await _applyOrientationPreference(targetLandscape: isLandscape);
+      _hideControlsTimer?.cancel();
+      setState(() {
+        _screenLocked = true;
+        _controlsVisible = false;
+        _lockButtonVisible = true;
+      });
+      _scheduleHideLockButton();
+    } else {
+      _lockHintTimer?.cancel();
+      await _applyOrientationPreference();
+      setState(() {
+        _screenLocked = false;
+        _controlsVisible = true;
+        _lockButtonVisible = true;
+      });
+      _scheduleHideControls();
+    }
+  }
+
   void _toggleControls() {
+    if (_screenLocked) {
+      if (_lockButtonVisible) {
+        _lockHintTimer?.cancel();
+        setState(() => _lockButtonVisible = false);
+      } else {
+        _revealLockButtonBriefly();
+      }
+      return;
+    }
     setState(() => _controlsVisible = !_controlsVisible);
     if (_controlsVisible) {
       _scheduleHideControls();
@@ -429,6 +519,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _handleDoubleTap(double viewportWidth) {
+    if (_screenLocked) {
+      _revealLockButtonBriefly();
+      return;
+    }
     final dx = _doubleTapLocalPos?.dx ?? (viewportWidth / 2);
     final width = viewportWidth > 0 ? viewportWidth : MediaQuery.sizeOf(context).width;
     if (dx < width / 3) {
@@ -909,11 +1003,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     final maxSec = _duration.inSeconds > 0 ? _duration.inSeconds.toDouble() : 1.0;
     final posSec = (_scrubPositionSec ?? _position.inSeconds.toDouble())
         .clamp(0.0, maxSec);
+    final isLandscape =
+        MediaQuery.orientationOf(context) == Orientation.landscape;
 
     return PopScope(
       canPop: false,
       onPopInvokedWithResult: (didPop, _) {
         if (didPop) return;
+        if (_screenLocked) {
+          _revealLockButtonBriefly();
+          return;
+        }
         _exitPlayer();
       },
       child: Focus(
@@ -924,6 +1024,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
           backgroundColor: Colors.black,
           body: MouseRegion(
             onHover: (_) {
+              if (_screenLocked) {
+                _revealLockButtonBriefly();
+                return;
+              }
               if (!_controlsVisible) {
                 setState(() => _controlsVisible = true);
               }
@@ -1321,42 +1425,82 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                             color: Colors.white,
                                           ),
                                         ),
-                                        const Spacer(),
-                                        TextButton.icon(
-                                          onPressed: _showAudioSheet,
-                                          icon: const Icon(
-                                            Icons.audiotrack_rounded,
-                                            color: Colors.white,
-                                            size: 18,
-                                          ),
-                                          label: const Text(
-                                            '音轨',
-                                            style: TextStyle(color: Colors.white),
-                                          ),
-                                        ),
-                                        TextButton.icon(
-                                          onPressed: _showSubtitleSheet,
-                                          icon: const Icon(
-                                            Icons.subtitles_outlined,
-                                            color: Colors.white,
-                                            size: 18,
-                                          ),
-                                          label: const Text(
-                                            '字幕',
-                                            style: TextStyle(color: Colors.white),
-                                          ),
-                                        ),
-                                        TextButton.icon(
-                                          onPressed: _showSourceAndRateSheet,
-                                          icon: const Icon(
-                                            Icons.tune_rounded,
-                                            color: Colors.white,
-                                            size: 18,
-                                          ),
-                                          label: Text(
-                                            '${_rate}x',
-                                            style: const TextStyle(
-                                              color: Colors.white,
+                                        const SizedBox(width: 8),
+                                        Expanded(
+                                          child: Align(
+                                            alignment: Alignment.centerRight,
+                                            child: FittedBox(
+                                              fit: BoxFit.scaleDown,
+                                              alignment: Alignment.centerRight,
+                                              child: Row(
+                                                mainAxisSize: MainAxisSize.min,
+                                                children: [
+                                                  TextButton.icon(
+                                                    style: TextButton.styleFrom(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                                      minimumSize: Size.zero,
+                                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                    ),
+                                                    onPressed: _showAudioSheet,
+                                                    icon: const Icon(
+                                                      Icons.audiotrack_rounded,
+                                                      color: Colors.white,
+                                                      size: 18,
+                                                    ),
+                                                    label: const Text(
+                                                      '音轨',
+                                                      style: TextStyle(color: Colors.white),
+                                                    ),
+                                                  ),
+                                                  TextButton.icon(
+                                                    style: TextButton.styleFrom(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                                      minimumSize: Size.zero,
+                                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                    ),
+                                                    onPressed: _showSubtitleSheet,
+                                                    icon: const Icon(
+                                                      Icons.subtitles_outlined,
+                                                      color: Colors.white,
+                                                      size: 18,
+                                                    ),
+                                                    label: const Text(
+                                                      '字幕',
+                                                      style: TextStyle(color: Colors.white),
+                                                    ),
+                                                  ),
+                                                  TextButton.icon(
+                                                    style: TextButton.styleFrom(
+                                                      padding: const EdgeInsets.symmetric(horizontal: 8),
+                                                      minimumSize: Size.zero,
+                                                      tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+                                                    ),
+                                                    onPressed: _showSourceAndRateSheet,
+                                                    icon: const Icon(
+                                                      Icons.tune_rounded,
+                                                      color: Colors.white,
+                                                      size: 18,
+                                                    ),
+                                                    label: Text(
+                                                      '${_rate}x',
+                                                      style: const TextStyle(
+                                                        color: Colors.white,
+                                                      ),
+                                                    ),
+                                                  ),
+                                                  IconButton(
+                                                    tooltip: isLandscape ? '切换为竖屏' : '切换为横屏',
+                                                    onPressed: _toggleOrientation,
+                                                    icon: Icon(
+                                                      isLandscape
+                                                          ? Icons.stay_current_portrait_rounded
+                                                          : Icons.stay_current_landscape_rounded,
+                                                      color: Colors.white,
+                                                      size: 20,
+                                                    ),
+                                                  ),
+                                                ],
+                                              ),
                                             ),
                                           ),
                                         ),
@@ -1371,6 +1515,65 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       ),
                     ),
                   ),
+                  if ((_controlsVisible || (_screenLocked && _lockButtonVisible)) &&
+                      _error == null)
+                    Positioned(
+                      left: 16,
+                      top: 0,
+                      bottom: 0,
+                      child: SafeArea(
+                        child: Center(
+                          child: Material(
+                            color: Colors.transparent,
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(24),
+                              onTap: _toggleScreenLock,
+                              child: AnimatedContainer(
+                                duration: const Duration(milliseconds: 180),
+                                padding: EdgeInsets.symmetric(
+                                  horizontal: _screenLocked ? 12 : 10,
+                                  vertical: 10,
+                                ),
+                                decoration: BoxDecoration(
+                                  color: Colors.black.withValues(alpha: 0.56),
+                                  borderRadius: BorderRadius.circular(24),
+                                  border: Border.all(
+                                    color: _screenLocked
+                                        ? AppColors.primary.withValues(alpha: 0.8)
+                                        : Colors.white.withValues(alpha: 0.22),
+                                  ),
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      _screenLocked
+                                          ? Icons.lock_rounded
+                                          : Icons.lock_open_rounded,
+                                      color: _screenLocked
+                                          ? AppColors.primary
+                                          : Colors.white,
+                                      size: 20,
+                                    ),
+                                    if (_screenLocked) ...[
+                                      const SizedBox(width: 6),
+                                      const Text(
+                                        '已锁屏 · 点击解锁',
+                                        style: TextStyle(
+                                          color: Colors.white,
+                                          fontSize: 12,
+                                          fontWeight: FontWeight.w600,
+                                        ),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
                 ],
               ),
             ),
