@@ -85,12 +85,17 @@ class _LoginScreenState extends State<LoginScreen> {
 
   Future<void> _probeServer() async {
     final url = _serverController.text.trim();
-    if (url.isEmpty) return;
+    if (url.isEmpty) {
+      setState(() {
+        _errorMessage = '请先输入服务器地址';
+      });
+      return;
+    }
 
     setState(() {
       _checkingServer = true;
       _errorMessage = null;
-      _serverStatusText = null;
+      _serverStatusText ??= '正在测试服务器连接...';
     });
 
     try {
@@ -106,6 +111,7 @@ class _LoginScreenState extends State<LoginScreen> {
       if (!mounted) return;
       setState(() {
         _needsSetup = null;
+        _serverStatusText = null;
         _errorMessage = e.toString();
       });
     } finally {
@@ -220,23 +226,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         controller: _serverController,
                         keyboardType: TextInputType.url,
                         textInputAction: TextInputAction.next,
-                        decoration: InputDecoration(
+                        decoration: const InputDecoration(
                           labelText: '服务器地址',
                           hintText: 'http://192.168.1.10:8090',
-                          prefixIcon: const Icon(Icons.dns_outlined),
-                          suffixIcon: IconButton(
-                            tooltip: '测试服务器连通性',
-                            onPressed: _checkingServer ? null : _probeServer,
-                            icon: _checkingServer
-                                ? const SizedBox(
-                                    width: 18,
-                                    height: 18,
-                                    child: CircularProgressIndicator(
-                                      strokeWidth: 2,
-                                    ),
-                                  )
-                                : const Icon(Icons.network_check_rounded),
-                          ),
+                          prefixIcon: Icon(Icons.dns_outlined),
                         ),
                         validator: (v) {
                           if (v == null || v.trim().isEmpty) {
@@ -246,7 +239,10 @@ class _LoginScreenState extends State<LoginScreen> {
                         },
                       ),
                       const SizedBox(height: 8),
-                      Row(
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 6,
+                        crossAxisAlignment: WrapCrossAlignment.center,
                         children: [
                           TextButton.icon(
                             style: TextButton.styleFrom(
@@ -276,21 +272,47 @@ class _LoginScreenState extends State<LoginScreen> {
                               style: const TextStyle(fontSize: 12),
                             ),
                           ),
-                          if (_discoveryAttempted &&
-                              !_discoveringLan &&
-                              _discoveredServers.isEmpty)
-                            const Expanded(
-                              child: Text(
-                                '未发现服务端（需同网段且开放 UDP 8091）',
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: AppColors.textMuted,
-                                  fontSize: 11,
-                                ),
+                          TextButton.icon(
+                            style: TextButton.styleFrom(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 10,
+                                vertical: 6,
                               ),
+                              minimumSize: Size.zero,
+                              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
                             ),
+                            onPressed: _checkingServer ? null : _probeServer,
+                            icon: _checkingServer
+                                ? const SizedBox(
+                                    width: 14,
+                                    height: 14,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  )
+                                : const Icon(
+                                    Icons.cable_rounded,
+                                    size: 16,
+                                  ),
+                            label: Text(
+                              _checkingServer ? '正在测试...' : '测试连接',
+                              style: const TextStyle(fontSize: 12),
+                            ),
+                          ),
                         ],
                       ),
+                      if (_discoveryAttempted &&
+                          !_discoveringLan &&
+                          _discoveredServers.isEmpty) ...[
+                        const SizedBox(height: 4),
+                        const Text(
+                          '未发现服务端（需与服务端处于同一局域网并开放 UDP 8091）',
+                          style: TextStyle(
+                            color: AppColors.textMuted,
+                            fontSize: 11,
+                          ),
+                        ),
+                      ],
                       if (_discoveredServers.isNotEmpty) ...[
                         const SizedBox(height: 8),
                         Wrap(
@@ -322,17 +344,23 @@ class _LoginScreenState extends State<LoginScreen> {
                         const SizedBox(height: 8),
                         Row(
                           children: [
-                            const Icon(
-                              Icons.check_circle_outline_rounded,
+                            Icon(
+                              _checkingServer
+                                  ? Icons.sync_rounded
+                                  : Icons.check_circle_outline_rounded,
                               size: 16,
-                              color: AppColors.success,
+                              color: _checkingServer
+                                  ? AppColors.textSecondary
+                                  : AppColors.success,
                             ),
                             const SizedBox(width: 6),
                             Expanded(
                               child: Text(
                                 _serverStatusText!,
-                                style: const TextStyle(
-                                  color: AppColors.success,
+                                style: TextStyle(
+                                  color: _checkingServer
+                                      ? AppColors.textSecondary
+                                      : AppColors.success,
                                   fontSize: 12,
                                 ),
                               ),
