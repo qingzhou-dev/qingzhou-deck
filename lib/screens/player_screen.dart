@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
 import '../services/mpv_tuning.dart';
@@ -61,17 +62,27 @@ class _PlayerScreenState extends State<PlayerScreen> {
   Timer? _hideControlsTimer;
   Timer? _heartbeatTimer;
 
+  static const _prefAudioDelay = 'dock_player_audio_delay';
+  static const _prefHwdecMode = 'dock_player_hwdec_mode';
+  static const _prefAndroidAo = 'dock_player_android_ao';
+  static const _prefStereoDownmix = 'dock_player_stereo_downmix';
+
   bool _didInitialSeek = false;
   int _pendingSeekSec = 0;
   int _lastReportedSec = -1;
   bool _reportedProgress = false;
   bool _avSyncConfigured = false;
+  bool _prefsLoaded = false;
   double _audioDelaySec = 0.0;
-  bool _hardwareDecoding = true;
+  HwdecMode _hwdecMode = HwdecMode.copySafe;
+  AndroidAudioOut _androidAudioOut = AndroidAudioOut.opensles;
   bool _stereoDownmix = false;
   double? _scrubPositionSec;
 
-  Duration _position = Duration.zero;
+  final ValueNotifier<Duration> _positionNotifier =
+      ValueNotifier(Duration.zero);
+  DateTime? _ignorePositionUntil;
+  Duration get _position => _positionNotifier.value;
   Duration _duration = Duration.zero;
   bool _playing = false;
   bool _buffering = true;
@@ -94,6 +105,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _player = Player(
       configuration: PlayerConfiguration(
         title: _detail.item.title,
+        bufferSize: 64 * 1024 * 1024,
       ),
     );
     _videoController = VideoController(
@@ -104,21 +116,40 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _subs.addAll([
       _player.stream.position.listen((pos) {
         if (!mounted) return;
-        setState(() => _position = pos);
+        if (_scrubPositionSec != null) return;
+        final ignoreUntil = _ignorePositionUntil;
+        if (ignoreUntil != null && DateTime.now().isBefore(ignoreUntil)) {
+          return;
+        }
+        // Ignore transient 0s glitches emitted during mid-stream seeks/buffering.
+        if (pos == Duration.zero &&
+            _positionNotifier.value.inSeconds >= 2 &&
+            _duration.inSeconds > 5 &&
+            _buffering) {
+          return;
+        }
+        _positionNotifier.value = pos;
       }),
       _player.stream.duration.listen((dur) {
         if (!mounted) return;
-        setState(() => _duration = dur);
+        if (dur > Duration.zero && dur != _duration) {
+          setState(() => _duration = dur);
+        }
         if (!_didInitialSeek && _pendingSeekSec > 0 && dur.inSeconds > 5) {
           _didInitialSeek = true;
           final target = _pendingSeekSec.clamp(0, dur.inSeconds - 2);
           if (target > 0) {
-            _player.seek(Duration(seconds: target));
+            final targetDur = Duration(seconds: target);
+            _ignorePositionUntil = DateTime.now().add(
+              const Duration(milliseconds: 500),
+            );
+            _positionNotifier.value = targetDur;
+            _player.seek(targetDur);
           }
         }
       }),
       _player.stream.playing.listen((playing) {
-        if (!mounted) return;
+        if (!mounted || playing == _playing) return;
         final wasPlaying = _playing;
         setState(() => _playing = playing);
         if (wasPlaying && !playing) {
@@ -126,15 +157,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
         }
       }),
       _player.stream.buffering.listen((buf) {
-        if (!mounted) return;
+        if (!mounted || buf == _buffering) return;
         setState(() => _buffering = buf);
       }),
       _player.stream.volume.listen((v) {
-        if (!mounted) return;
+        if (!mounted || (v - _volume).abs() < 0.01) return;
         setState(() => _volume = v);
       }),
       _player.stream.rate.listen((r) {
-        if (!mounted) return;
+        if (!mounted || (r - _rate).abs() < 0.001) return;
         setState(() => _rate = r);
       }),
       _player.stream.tracks.listen((tracks) {
@@ -252,9 +283,66 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    _positionNotifier.dispose();
     _focusNode.dispose();
     _player.dispose();
     super.dispose();
+  }
+
+  Future<void> _ensureSyncPrefsLoaded() async {
+    if (_prefsLoaded) return;
+    _prefsLoaded = true;
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      final delay = prefs.getDouble(_prefAudioDelay);
+      final hwName = prefs.getString(_prefHwdecMode);
+      final aoName = prefs.getString(_prefAndroidAo);
+      final downmix = prefs.getBool(_prefStereoDownmix);
+      if (!mounted) return;
+      setState(() {
+        if (delay != null) _audioDelaySec = delay.clamp(-3.0, 3.0);
+        if (hwName != null) {
+          _hwdecMode = HwdecMode.values.firstWhere(
+            (e) => e.name == hwName,
+            orElse: () => HwdecMode.copySafe,
+          );
+        }
+        if (aoName != null) {
+          _androidAudioOut = AndroidAudioOut.values.firstWhere(
+            (e) => e.name == aoName,
+            orElse: () => AndroidAudioOut.opensles,
+          );
+        }
+        if (downmix != null) _stereoDownmix = downmix;
+      });
+    } catch (_) {
+      // Ignore preference read errors and keep defaults.
+    }
+  }
+
+  Future<void> _saveAudioSyncPref({
+    double? audioDelay,
+    HwdecMode? hwdecMode,
+    AndroidAudioOut? androidAudioOut,
+    bool? stereoDownmix,
+  }) async {
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      if (audioDelay != null) {
+        await prefs.setDouble(_prefAudioDelay, audioDelay);
+      }
+      if (hwdecMode != null) {
+        await prefs.setString(_prefHwdecMode, hwdecMode.name);
+      }
+      if (androidAudioOut != null) {
+        await prefs.setString(_prefAndroidAo, androidAudioOut.name);
+      }
+      if (stereoDownmix != null) {
+        await prefs.setBool(_prefStereoDownmix, stereoDownmix);
+      }
+    } catch (_) {
+      // Ignore preference write errors.
+    }
   }
 
   Future<void> _openSource(
@@ -268,11 +356,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _activeSource = source;
       _activeBdmvFile = bdmvFile;
       _activeExternalSubtitleId = null;
+      _scrubPositionSec = null;
       if (seekSec != null) {
         _pendingSeekSec = seekSec;
         _didInitialSeek = false;
       }
     });
+    _ignorePositionUntil = null;
+    _positionNotifier.value = seekSec != null && seekSec > 0
+        ? Duration(seconds: seekSec)
+        : Duration.zero;
 
     try {
       final api = widget.session.api;
@@ -298,9 +391,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
             : api.streamUrl(source.id, tokenResp.token);
       }
 
+      await _ensureSyncPrefsLoaded();
+
       if (!_avSyncConfigured) {
-        await configurePlayerAvSync(_player);
+        await configurePlayerAvSync(
+          _player,
+          androidAudioOut: _androidAudioOut,
+        );
         _avSyncConfigured = true;
+      }
+
+      if (_hwdecMode != HwdecMode.copySafe) {
+        await setMpvHwdecMode(_player, _hwdecMode);
       }
 
       final startDur = _pendingSeekSec > 0
@@ -316,9 +418,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
       if (_audioDelaySec.abs() >= 0.01) {
         await setMpvAudioDelay(_player, _audioDelaySec);
-      }
-      if (!_hardwareDecoding) {
-        await setMpvHardwareDecoding(_player, false);
       }
       if (_stereoDownmix) {
         await setMpvStereoDownmix(_player, true);
@@ -514,7 +613,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _seekRelative(int deltaSec) {
     final maxSec = _duration.inSeconds;
     final target = (_position.inSeconds + deltaSec).clamp(0, maxSec > 0 ? maxSec : 1 << 30);
-    _player.seek(Duration(seconds: target));
+    final targetDur = Duration(seconds: target);
+    _ignorePositionUntil = DateTime.now().add(
+      const Duration(milliseconds: 450),
+    );
+    _positionNotifier.value = targetDur;
+    _player.seek(targetDur);
     _scheduleHideControls();
   }
 
@@ -681,8 +785,58 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   setState(() => _stereoDownmix = v);
                   setSheetState(() {});
                   await setMpvStereoDownmix(_player, v);
+                  await _saveAudioSyncPref(stereoDownmix: v);
                 },
               ),
+              if (Theme.of(context).platform == TargetPlatform.android) ...[
+                const Divider(height: 16, color: Colors.white12),
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(20, 6, 20, 12),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      const Text(
+                        '安卓音频输出驱动',
+                        style: TextStyle(
+                          color: AppColors.textPrimary,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                      const Text(
+                        '默认 OpenSL ES 更稳；若个别设备无声或仍存在固定延迟，可切换 AudioTrack 对比',
+                        style: TextStyle(
+                          color: AppColors.textSecondary,
+                          fontSize: 12,
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Wrap(
+                        spacing: 8,
+                        runSpacing: 8,
+                        children: [
+                          for (final option in const [
+                            (AndroidAudioOut.opensles, 'OpenSL ES（默认）'),
+                            (AndroidAudioOut.audiotrack, 'AudioTrack（备用）'),
+                          ])
+                            ChoiceChip(
+                              label: Text(option.$2),
+                              selected: _androidAudioOut == option.$1,
+                              onSelected: (_) async {
+                                final mode = option.$1;
+                                setState(() => _androidAudioOut = mode);
+                                setSheetState(() {});
+                                await setMpvAndroidAudioOut(_player, mode);
+                                await _saveAudioSyncPref(androidAudioOut: mode);
+                              },
+                            ),
+                        ],
+                      ),
+                    ],
+                  ),
+                ),
+              ],
             ],
           ),
         ),
@@ -872,50 +1026,72 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                 ],
               ),
+              const SizedBox(height: 4),
+              const Text(
+                '声音比画面快请点「+」（如 +0.1s/+0.2s），调整会自动保存',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+              ),
               const SizedBox(height: 8),
               Wrap(
                 spacing: 8,
                 runSpacing: 8,
                 children: [
-                  for (final delta in const [-0.5, -0.1, 0.0, 0.1, 0.5])
+                  for (final delta in const [-0.2, -0.05, 0.0, 0.05, 0.1, 0.2])
                     OutlinedButton(
                       onPressed: () async {
-                        final next = delta == 0.0
+                        final raw = delta == 0.0
                             ? 0.0
                             : (_audioDelaySec + delta).clamp(-3.0, 3.0);
+                        final next = (raw * 100).round() / 100;
                         setState(() => _audioDelaySec = next);
                         setSheetState(() {});
                         await setMpvAudioDelay(_player, next);
+                        await _saveAudioSyncPref(audioDelay: next);
                       },
                       child: Text(
                         delta == 0.0
                             ? '归零'
-                            : '${delta > 0 ? '+' : ''}${delta.toStringAsFixed(1)}s',
+                            : '${delta > 0 ? '+' : ''}${delta.abs() < 0.09 ? delta.toStringAsFixed(2) : delta.toStringAsFixed(1)}s',
                       ),
                     ),
                 ],
               ),
-              const SizedBox(height: 14),
-              SwitchListTile(
-                contentPadding: EdgeInsets.zero,
-                title: const Text(
-                  '硬件视频解码',
-                  style: TextStyle(
-                    color: AppColors.textPrimary,
-                    fontSize: 15,
-                    fontWeight: FontWeight.w600,
-                  ),
+              const SizedBox(height: 16),
+              const Text(
+                '视频解码模式',
+                style: TextStyle(
+                  color: AppColors.textPrimary,
+                  fontSize: 15,
+                  fontWeight: FontWeight.w700,
                 ),
-                subtitle: const Text(
-                  '若特定片源出现音画不同步或花屏，可尝试关闭以切换软件解码',
-                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
-                ),
-                value: _hardwareDecoding,
-                onChanged: (v) async {
-                  setState(() => _hardwareDecoding = v);
-                  setSheetState(() {});
-                  await setMpvHardwareDecoding(_player, v);
-                },
+              ),
+              const SizedBox(height: 4),
+              const Text(
+                '默认「同步优先」避免硬解画面滞后；若 4K 高码率卡顿可切「直通高性能」',
+                style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+              ),
+              const SizedBox(height: 8),
+              Wrap(
+                spacing: 8,
+                runSpacing: 8,
+                children: [
+                  for (final option in const [
+                    (HwdecMode.copySafe, '同步优先（推荐）'),
+                    (HwdecMode.zeroCopy, '直通高性能'),
+                    (HwdecMode.software, '软件解码'),
+                  ])
+                    ChoiceChip(
+                      label: Text(option.$2),
+                      selected: _hwdecMode == option.$1,
+                      onSelected: (_) async {
+                        final mode = option.$1;
+                        setState(() => _hwdecMode = mode);
+                        setSheetState(() {});
+                        await setMpvHwdecMode(_player, mode);
+                        await _saveAudioSyncPref(hwdecMode: mode);
+                      },
+                    ),
+                ],
               ),
             if (sources.length > 1) ...[
               const SizedBox(height: 20),
@@ -1001,8 +1177,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
         : item.title;
 
     final maxSec = _duration.inSeconds > 0 ? _duration.inSeconds.toDouble() : 1.0;
-    final posSec = (_scrubPositionSec ?? _position.inSeconds.toDouble())
-        .clamp(0.0, maxSec);
     final isLandscape =
         MediaQuery.orientationOf(context) == Orientation.landscape;
 
@@ -1321,62 +1495,90 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    Row(
-                                      children: [
-                                        Text(
-                                          formatDurationSec(posSec.round()),
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                            fontSize: 12,
-                                            fontFeatures: [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                        Expanded(
-                                          child: SliderTheme(
-                                            data: SliderTheme.of(context)
-                                                .copyWith(
-                                              activeTrackColor:
-                                                  AppColors.primary,
-                                              inactiveTrackColor: Colors.white24,
-                                              thumbColor: AppColors.primary,
-                                              trackHeight: 3.5,
+                                    ValueListenableBuilder<Duration>(
+                                      valueListenable: _positionNotifier,
+                                      builder: (context, pos, _) {
+                                        final posSec = (_scrubPositionSec ??
+                                                pos.inSeconds.toDouble())
+                                            .clamp(0.0, maxSec);
+                                        final shownSec = _scrubPositionSec != null
+                                            ? posSec.round()
+                                            : pos.inSeconds.clamp(0, maxSec.toInt());
+                                        return Row(
+                                          children: [
+                                            Text(
+                                              formatDurationSec(shownSec),
+                                              style: const TextStyle(
+                                                color: Colors.white,
+                                                fontSize: 12,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
                                             ),
-                                            child: Slider(
-                                              value: posSec,
-                                              min: 0,
-                                              max: maxSec,
-                                              onChanged: (v) {
-                                                setState(
-                                                  () => _scrubPositionSec = v,
-                                                );
-                                                _scheduleHideControls();
-                                              },
-                                              onChangeEnd: (v) async {
-                                                final target = v.round();
-                                                setState(
-                                                  () => _scrubPositionSec = null,
-                                                );
-                                                await _player.seek(
-                                                  Duration(seconds: target),
-                                                );
-                                                _sendProgressReport();
-                                              },
+                                            Expanded(
+                                              child: SliderTheme(
+                                                data: SliderTheme.of(context)
+                                                    .copyWith(
+                                                  activeTrackColor:
+                                                      AppColors.primary,
+                                                  inactiveTrackColor:
+                                                      Colors.white24,
+                                                  thumbColor: AppColors.primary,
+                                                  trackHeight: 3.5,
+                                                ),
+                                                child: Slider(
+                                                  value: posSec,
+                                                  min: 0,
+                                                  max: maxSec,
+                                                  onChanged: (v) {
+                                                    setState(
+                                                      () =>
+                                                          _scrubPositionSec = v,
+                                                    );
+                                                    _scheduleHideControls();
+                                                  },
+                                                  onChangeEnd: (v) async {
+                                                    final target = v.round();
+                                                    final targetDur = Duration(
+                                                      seconds: target,
+                                                    );
+                                                    _ignorePositionUntil =
+                                                        DateTime.now().add(
+                                                      const Duration(
+                                                        milliseconds: 500,
+                                                      ),
+                                                    );
+                                                    _positionNotifier.value =
+                                                        targetDur;
+                                                    await _player.seek(
+                                                      targetDur,
+                                                    );
+                                                    if (!mounted) return;
+                                                    setState(
+                                                      () => _scrubPositionSec =
+                                                          null,
+                                                    );
+                                                    _sendProgressReport();
+                                                  },
+                                                ),
+                                              ),
                                             ),
-                                          ),
-                                        ),
-                                        Text(
-                                          formatDurationSec(_duration.inSeconds),
-                                          style: const TextStyle(
-                                            color: Colors.white70,
-                                            fontSize: 12,
-                                            fontFeatures: [
-                                              FontFeature.tabularFigures(),
-                                            ],
-                                          ),
-                                        ),
-                                      ],
+                                            Text(
+                                              formatDurationSec(
+                                                _duration.inSeconds,
+                                              ),
+                                              style: const TextStyle(
+                                                color: Colors.white70,
+                                                fontSize: 12,
+                                                fontFeatures: [
+                                                  FontFeature.tabularFigures(),
+                                                ],
+                                              ),
+                                            ),
+                                          ],
+                                        );
+                                      },
                                     ),
                                     Row(
                                       children: [
