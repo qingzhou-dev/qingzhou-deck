@@ -77,11 +77,24 @@ class _PlayerScreenState extends State<PlayerScreen> {
   HwdecMode _hwdecMode = HwdecMode.copySafe;
   AndroidAudioOut _androidAudioOut = AndroidAudioOut.opensles;
   bool _stereoDownmix = false;
-  double? _scrubPositionSec;
 
   final ValueNotifier<Duration> _positionNotifier =
       ValueNotifier(Duration.zero);
+  final ValueNotifier<int> _positionSecNotifier = ValueNotifier(0);
+  final ValueNotifier<double?> _scrubSecNotifier = ValueNotifier(null);
+  late final Listenable _timeListenable = Listenable.merge([
+    _positionSecNotifier,
+    _scrubSecNotifier,
+  ]);
+  late final Listenable _sliderListenable = Listenable.merge([
+    _positionNotifier,
+    _scrubSecNotifier,
+  ]);
   DateTime? _ignorePositionUntil;
+  int? _seekLockTargetSec;
+  int _seekToken = 0;
+  bool _seekInFlight = false;
+  Timer? _relativeSeekDebounceTimer;
   Duration get _position => _positionNotifier.value;
   Duration _duration = Duration.zero;
   bool _playing = false;
@@ -115,12 +128,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
     _subs.addAll([
       _player.stream.position.listen((pos) {
-        if (!mounted) return;
-        if (_scrubPositionSec != null) return;
-        final ignoreUntil = _ignorePositionUntil;
-        if (ignoreUntil != null && DateTime.now().isBefore(ignoreUntil)) {
-          return;
+        if (!mounted || _scrubSecNotifier.value != null) return;
+
+        final lockTarget = _seekLockTargetSec;
+        if (lockTarget != null) {
+          if (_seekInFlight) return;
+          final withinTarget = (pos.inSeconds - lockTarget).abs() <= 1 &&
+              (pos > Duration.zero || lockTarget == 0);
+          if (withinTarget) {
+            _seekLockTargetSec = null;
+            _ignorePositionUntil = null;
+          } else if (_buffering) {
+            // Pause post-seek timeout while network/demuxer is still buffering.
+            return;
+          } else {
+            final until = _ignorePositionUntil;
+            if (until == null) {
+              _ignorePositionUntil = DateTime.now().add(
+                const Duration(milliseconds: 1800),
+              );
+              return;
+            }
+            if (DateTime.now().isBefore(until)) {
+              return;
+            }
+            _seekLockTargetSec = null;
+            _ignorePositionUntil = null;
+          }
         }
+
         // Ignore transient 0s glitches emitted during mid-stream seeks/buffering.
         if (pos == Duration.zero &&
             _positionNotifier.value.inSeconds >= 2 &&
@@ -128,7 +164,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
             _buffering) {
           return;
         }
+
+        final prevPos = _positionNotifier.value;
         _positionNotifier.value = pos;
+
+        final nextSec = pos.inSeconds;
+        final prevSec = _positionSecNotifier.value;
+        // Avoid whole-second flicker when libmpv A/V sync nudges time-pos backward slightly.
+        final isTinyBackwardJitter = _playing &&
+            !_buffering &&
+            nextSec < prevSec &&
+            (prevPos - pos).inMilliseconds < 950;
+        if (!isTinyBackwardJitter && nextSec != prevSec) {
+          _positionSecNotifier.value = nextSec;
+        }
       }),
       _player.stream.duration.listen((dur) {
         if (!mounted) return;
@@ -139,12 +188,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
           _didInitialSeek = true;
           final target = _pendingSeekSec.clamp(0, dur.inSeconds - 2);
           if (target > 0) {
-            final targetDur = Duration(seconds: target);
-            _ignorePositionUntil = DateTime.now().add(
-              const Duration(milliseconds: 500),
-            );
-            _positionNotifier.value = targetDur;
-            _player.seek(targetDur);
+            final token = _beginSeekLock(target);
+            _dispatchSeek(target, token, reportProgress: false);
           }
         }
       }),
@@ -278,15 +323,63 @@ class _PlayerScreenState extends State<PlayerScreen> {
     _doubleTapFeedbackTimer?.cancel();
     _warningDismissTimer?.cancel();
     _hideControlsTimer?.cancel();
+    _relativeSeekDebounceTimer?.cancel();
     _heartbeatTimer?.cancel();
     _sendProgressReport();
     for (final s in _subs) {
       s.cancel();
     }
     _positionNotifier.dispose();
+    _positionSecNotifier.dispose();
+    _scrubSecNotifier.dispose();
     _focusNode.dispose();
     _player.dispose();
     super.dispose();
+  }
+
+  int _beginSeekLock(int targetSec) {
+    final token = ++_seekToken;
+    _seekInFlight = true;
+    _seekLockTargetSec = targetSec;
+    _ignorePositionUntil = null;
+    _positionNotifier.value = Duration(seconds: targetSec);
+    _positionSecNotifier.value = targetSec;
+    return token;
+  }
+
+  Future<void> _dispatchSeek(
+    int targetSec,
+    int token, {
+    bool reportProgress = true,
+  }) async {
+    try {
+      await _player.seek(Duration(seconds: targetSec));
+    } finally {
+      if (mounted && token == _seekToken) {
+        _seekInFlight = false;
+        _ignorePositionUntil = _buffering
+            ? null
+            : DateTime.now().add(const Duration(milliseconds: 1800));
+        _scrubSecNotifier.value = null;
+      }
+    }
+    if (mounted && reportProgress && token == _seekToken) {
+      _sendProgressReport();
+    }
+  }
+
+  void _handleScrubStart(double value) {
+    _relativeSeekDebounceTimer?.cancel();
+    ++_seekToken;
+    _seekInFlight = false;
+    _scrubSecNotifier.value = value;
+    _scheduleHideControls();
+  }
+
+  Future<void> _commitScrubSeek(int targetSec) async {
+    _relativeSeekDebounceTimer?.cancel();
+    final token = _beginSeekLock(targetSec);
+    await _dispatchSeek(targetSec, token);
   }
 
   Future<void> _ensureSyncPrefsLoaded() async {
@@ -356,16 +449,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _activeSource = source;
       _activeBdmvFile = bdmvFile;
       _activeExternalSubtitleId = null;
-      _scrubPositionSec = null;
+      _duration = Duration.zero;
       if (seekSec != null) {
         _pendingSeekSec = seekSec;
         _didInitialSeek = false;
       }
     });
+    final initialSec = seekSec != null && seekSec > 0 ? seekSec : 0;
+    _relativeSeekDebounceTimer?.cancel();
+    ++_seekToken;
+    _seekInFlight = false;
+    _seekLockTargetSec = null;
     _ignorePositionUntil = null;
-    _positionNotifier.value = seekSec != null && seekSec > 0
-        ? Duration(seconds: seekSec)
-        : Duration.zero;
+    _scrubSecNotifier.value = null;
+    _positionNotifier.value = Duration(seconds: initialSec);
+    _positionSecNotifier.value = initialSec;
 
     try {
       final api = widget.session.api;
@@ -613,12 +711,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _seekRelative(int deltaSec) {
     final maxSec = _duration.inSeconds;
     final target = (_position.inSeconds + deltaSec).clamp(0, maxSec > 0 ? maxSec : 1 << 30);
-    final targetDur = Duration(seconds: target);
-    _ignorePositionUntil = DateTime.now().add(
-      const Duration(milliseconds: 450),
+    _relativeSeekDebounceTimer?.cancel();
+    final token = _beginSeekLock(target);
+    _relativeSeekDebounceTimer = Timer(
+      const Duration(milliseconds: 180),
+      () {
+        if (!mounted || token != _seekToken) return;
+        _dispatchSeek(target, token);
+      },
     );
-    _positionNotifier.value = targetDur;
-    _player.seek(targetDur);
     _scheduleHideControls();
   }
 
@@ -1219,9 +1320,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   fit: StackFit.expand,
                   children: [
                     Center(
-                      child: Video(
-                        controller: _videoController,
-                        controls: NoVideoControls,
+                      child: RepaintBoundary(
+                        child: Video(
+                          controller: _videoController,
+                          controls: NoVideoControls,
+                        ),
                       ),
                     ),
                     if (_initializing || (_buffering && _error == null))
@@ -1402,8 +1505,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         ),
                       ),
                     ),
-                  AnimatedOpacity(
-                    opacity: _controlsVisible ? 1.0 : 0.0,
+                  RepaintBoundary(
+                    child: AnimatedOpacity(
+                      opacity: _controlsVisible ? 1.0 : 0.0,
                     duration: const Duration(milliseconds: 220),
                     child: IgnorePointer(
                       ignoring: !_controlsVisible,
@@ -1495,90 +1599,20 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 child: Column(
                                   mainAxisSize: MainAxisSize.min,
                                   children: [
-                                    ValueListenableBuilder<Duration>(
-                                      valueListenable: _positionNotifier,
-                                      builder: (context, pos, _) {
-                                        final posSec = (_scrubPositionSec ??
-                                                pos.inSeconds.toDouble())
-                                            .clamp(0.0, maxSec);
-                                        final shownSec = _scrubPositionSec != null
-                                            ? posSec.round()
-                                            : pos.inSeconds.clamp(0, maxSec.toInt());
-                                        return Row(
-                                          children: [
-                                            Text(
-                                              formatDurationSec(shownSec),
-                                              style: const TextStyle(
-                                                color: Colors.white,
-                                                fontSize: 12,
-                                                fontFeatures: [
-                                                  FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                            ),
-                                            Expanded(
-                                              child: SliderTheme(
-                                                data: SliderTheme.of(context)
-                                                    .copyWith(
-                                                  activeTrackColor:
-                                                      AppColors.primary,
-                                                  inactiveTrackColor:
-                                                      Colors.white24,
-                                                  thumbColor: AppColors.primary,
-                                                  trackHeight: 3.5,
-                                                ),
-                                                child: Slider(
-                                                  value: posSec,
-                                                  min: 0,
-                                                  max: maxSec,
-                                                  onChanged: (v) {
-                                                    setState(
-                                                      () =>
-                                                          _scrubPositionSec = v,
-                                                    );
-                                                    _scheduleHideControls();
-                                                  },
-                                                  onChangeEnd: (v) async {
-                                                    final target = v.round();
-                                                    final targetDur = Duration(
-                                                      seconds: target,
-                                                    );
-                                                    _ignorePositionUntil =
-                                                        DateTime.now().add(
-                                                      const Duration(
-                                                        milliseconds: 500,
-                                                      ),
-                                                    );
-                                                    _positionNotifier.value =
-                                                        targetDur;
-                                                    await _player.seek(
-                                                      targetDur,
-                                                    );
-                                                    if (!mounted) return;
-                                                    setState(
-                                                      () => _scrubPositionSec =
-                                                          null,
-                                                    );
-                                                    _sendProgressReport();
-                                                  },
-                                                ),
-                                              ),
-                                            ),
-                                            Text(
-                                              formatDurationSec(
-                                                _duration.inSeconds,
-                                              ),
-                                              style: const TextStyle(
-                                                color: Colors.white70,
-                                                fontSize: 12,
-                                                fontFeatures: [
-                                                  FontFeature.tabularFigures(),
-                                                ],
-                                              ),
-                                            ),
-                                          ],
-                                        );
-                                      },
+                                    RepaintBoundary(
+                                      child: _PlaybackProgressBar(
+                                        maxSec: maxSec,
+                                        durationSec: _duration.inSeconds,
+                                        positionNotifier: _positionNotifier,
+                                        positionSecNotifier:
+                                            _positionSecNotifier,
+                                        scrubSecNotifier: _scrubSecNotifier,
+                                        timeListenable: _timeListenable,
+                                        sliderListenable: _sliderListenable,
+                                        onScrubStart: _handleScrubStart,
+                                        onScrubActivity: _scheduleHideControls,
+                                        onSeekCommit: _commitScrubSeek,
+                                      ),
                                     ),
                                     Row(
                                       children: [
@@ -1715,6 +1749,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                           ),
                         ),
                       ),
+                      ),
                     ),
                   ),
                   if ((_controlsVisible || (_screenLocked && _lockButtonVisible)) &&
@@ -1783,6 +1818,103 @@ class _PlayerScreenState extends State<PlayerScreen> {
         ),
       ),
     ),
+    );
+  }
+}
+
+/// Isolated progress bar + timecode row so sub-second slider ticks and second
+/// labels repaint independently from the video surface and overlay chrome.
+class _PlaybackProgressBar extends StatelessWidget {
+  const _PlaybackProgressBar({
+    required this.maxSec,
+    required this.durationSec,
+    required this.positionNotifier,
+    required this.positionSecNotifier,
+    required this.scrubSecNotifier,
+    required this.timeListenable,
+    required this.sliderListenable,
+    required this.onScrubStart,
+    required this.onScrubActivity,
+    required this.onSeekCommit,
+  });
+
+  final double maxSec;
+  final int durationSec;
+  final ValueNotifier<Duration> positionNotifier;
+  final ValueNotifier<int> positionSecNotifier;
+  final ValueNotifier<double?> scrubSecNotifier;
+  final Listenable timeListenable;
+  final Listenable sliderListenable;
+  final ValueChanged<double> onScrubStart;
+  final VoidCallback onScrubActivity;
+  final Future<void> Function(int targetSec) onSeekCommit;
+
+  @override
+  Widget build(BuildContext context) {
+    final canSeek = durationSec > 0;
+    final safeMaxSec = canSeek ? maxSec : 1.0;
+    final maxTextSec = canSeek ? durationSec : 1 << 30;
+    return Row(
+      children: [
+        ListenableBuilder(
+          listenable: timeListenable,
+          builder: (context, _) {
+            final scrub = scrubSecNotifier.value;
+            final shownSec = (scrub != null
+                    ? scrub.round()
+                    : positionSecNotifier.value)
+                .clamp(0, maxTextSec);
+            return Text(
+              formatDurationSec(shownSec),
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 12,
+                fontFeatures: [FontFeature.tabularFigures()],
+              ),
+            );
+          },
+        ),
+        Expanded(
+          child: SliderTheme(
+            data: SliderTheme.of(context).copyWith(
+              activeTrackColor: AppColors.primary,
+              inactiveTrackColor: Colors.white24,
+              thumbColor: AppColors.primary,
+              trackHeight: 3.5,
+            ),
+            child: ListenableBuilder(
+              listenable: sliderListenable,
+              builder: (context, _) {
+                final rawPos = scrubSecNotifier.value ??
+                    (positionNotifier.value.inMilliseconds / 1000.0);
+                final posSec = canSeek ? rawPos.clamp(0.0, safeMaxSec) : 0.0;
+                return Slider(
+                  value: posSec,
+                  min: 0,
+                  max: safeMaxSec,
+                  onChangeStart: canSeek ? onScrubStart : null,
+                  onChanged: canSeek
+                      ? (v) {
+                          scrubSecNotifier.value = v;
+                          onScrubActivity();
+                        }
+                      : null,
+                  onChangeEnd:
+                      canSeek ? (v) => onSeekCommit(v.round()) : null,
+                );
+              },
+            ),
+          ),
+        ),
+        Text(
+          formatDurationSec(durationSec),
+          style: const TextStyle(
+            color: Colors.white70,
+            fontSize: 12,
+            fontFeatures: [FontFeature.tabularFigures()],
+          ),
+        ),
+      ],
     );
   }
 }
