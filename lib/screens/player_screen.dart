@@ -497,7 +497,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _playbackToken = tokenResp.token;
 
       String streamUrl;
-      if (source.isBdmv) {
+      if (source.isDiscImage) {
         final manifest = await api.getBdmvManifest(source.id, tokenResp.token);
         if (!mounted || openGen != _openGeneration) return;
         _bdmvManifest = manifest;
@@ -506,7 +506,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
           chosen = manifest.videoStreams.first;
         }
         if (chosen == null) {
-          throw Exception('该 BDMV 原盘中未找到可播放的 .m2ts 视频流');
+          throw Exception(
+            source.isIso
+                ? '该 ISO 镜像中未找到可播放的视频流（.m2ts / .vob）'
+                : '该 BDMV 原盘中未找到可播放的 .m2ts 视频流',
+          );
         }
         _activeBdmvFile = chosen;
         streamUrl = api.resolveUrl(chosen.url);
@@ -1453,9 +1457,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
             if (_bdmvManifest != null &&
                 _bdmvManifest!.videoStreams.length > 1) ...[
               const SizedBox(height: 20),
-              const Text(
-                'BDMV 原盘流 (.m2ts)',
-                style: TextStyle(
+              Text(
+                _activeSource.isIso ? 'ISO 镜像内部视频流' : 'BDMV 原盘流 (.m2ts)',
+                style: const TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: 15,
                   fontWeight: FontWeight.w700,

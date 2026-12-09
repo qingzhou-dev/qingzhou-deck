@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:qiangzhou_deck/models/models.dart';
 import 'package:qiangzhou_deck/services/api_client.dart';
 
 http.Response _jsonResponse(Object payload, [int status = 200]) {
@@ -394,6 +395,56 @@ void main() {
       expect(capturedUri?.queryParameters['watch_status'], 'unwatched');
       expect(capturedUri?.queryParameters['favorite'], 'true');
       expect(capturedUri?.queryParameters['sort'], 'rating');
+    });
+
+    test('parses ISO disc manifest with .vob and .m2ts ordering', () async {
+      final client = MockClient((req) async {
+        expect(req.url.path, '/api/v1/stream/25');
+        return _jsonResponse({
+          'source_id': 25,
+          'source_type': 'iso',
+          'rel_path': 'Concert.iso',
+          'files': [
+            {
+              'rel_path': 'VIDEO_TS/VIDEO_TS.IFO',
+              'size': 12288,
+              'url': '/api/v1/stream/25/iso/VIDEO_TS/VIDEO_TS.IFO?token=tok',
+            },
+            {
+              'rel_path': 'VIDEO_TS/VTS_01_2.VOB',
+              'size': 1073739776,
+              'url': '/api/v1/stream/25/iso/VIDEO_TS/VTS_01_2.VOB?token=tok',
+            },
+            {
+              'rel_path': 'VIDEO_TS/VTS_01_1.VOB',
+              'size': 1073739776,
+              'url': '/api/v1/stream/25/iso/VIDEO_TS/VTS_01_1.VOB?token=tok',
+            },
+          ],
+        });
+      });
+
+      final api = DockApiClient(
+        baseUrl: 'http://localhost:8090',
+        accessToken: 'jwt',
+        httpClient: client,
+      );
+      final manifest = await api.getBdmvManifest(25, 'tok');
+      expect(manifest.sourceType, 'iso');
+      expect(manifest.videoStreams.map((f) => f.relPath).toList(), [
+        'VIDEO_TS/VTS_01_1.VOB',
+        'VIDEO_TS/VTS_01_2.VOB',
+      ]);
+
+      final isoSource = MediaSource.fromJson({
+        'id': 25,
+        'media_item_id': 1,
+        'mount_id': 1,
+        'rel_path': 'Concert.iso',
+        'source_type': 'iso',
+      });
+      expect(isoSource.isIso, isTrue);
+      expect(isoSource.isDiscImage, isTrue);
     });
   });
 }

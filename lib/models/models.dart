@@ -312,7 +312,22 @@ class BdmvFile {
   });
 
   bool get isM2ts => relPath.toLowerCase().endsWith('.m2ts');
+  bool get isVob => relPath.toLowerCase().endsWith('.vob');
   bool get isMpls => relPath.toLowerCase().endsWith('.mpls');
+
+  bool get isPlayableDiscVideo {
+    final lower = relPath.toLowerCase();
+    return lower.endsWith('.m2ts') ||
+        lower.endsWith('.vob') ||
+        lower.endsWith('.ts') ||
+        lower.endsWith('.mkv') ||
+        lower.endsWith('.mp4') ||
+        lower.endsWith('.m4v') ||
+        lower.endsWith('.mpg') ||
+        lower.endsWith('.mpeg') ||
+        lower.endsWith('.avi') ||
+        lower.endsWith('.mov');
+  }
 
   factory BdmvFile.fromJson(Map<String, dynamic> json) {
     return BdmvFile(
@@ -337,8 +352,11 @@ class BdmvManifest {
   });
 
   List<BdmvFile> get videoStreams {
-    final streams = files.where((f) => f.isM2ts).toList();
-    streams.sort((a, b) => b.size.compareTo(a.size));
+    final streams = files.where((f) => f.isPlayableDiscVideo).toList();
+    streams.sort((a, b) {
+      final cmp = b.size.compareTo(a.size);
+      return cmp != 0 ? cmp : a.relPath.compareTo(b.relPath);
+    });
     return streams;
   }
 
@@ -458,6 +476,7 @@ class MediaSource {
 
   bool get isBdmv => sourceType == 'bdmv';
   bool get isIso => sourceType == 'iso';
+  bool get isDiscImage => isBdmv || isIso;
 
   String get resolutionLabel {
     if (width >= 3800 || height >= 2000) return '4K';

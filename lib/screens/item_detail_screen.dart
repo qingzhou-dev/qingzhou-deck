@@ -92,7 +92,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
         );
       } else if (!silent && detail.playableSources.isNotEmpty) {
         final primary = detail.playableSources[_selectedSourceIdx];
-        if (primary.isBdmv) {
+        if (primary.isDiscImage) {
           await _loadBdmvManifest(primary);
         }
       }
@@ -238,7 +238,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
 
     if (index != _selectedSourceIdx) {
       setState(() => _selectedSourceIdx = index);
-      if (sources[index].isBdmv) {
+      if (sources[index].isDiscImage) {
         _loadBdmvManifest(sources[index]);
       } else {
         setState(() => _bdmvManifest = null);
@@ -380,7 +380,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   _buildSourcesSection(sources, selectedSource!),
                   const SizedBox(height: 22),
                 ],
-                if (selectedSource != null && selectedSource.isBdmv) ...[
+                if (selectedSource != null && selectedSource.isDiscImage) ...[
                   _buildBdmvSection(selectedSource),
                   const SizedBox(height: 22),
                 ],
@@ -808,7 +808,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
               ),
             ],
           ],
-          if (sources.length > 1 && !selected.isBdmv) ...[
+          if (sources.length > 1 && !selected.isDiscImage) ...[
             const SizedBox(height: 12),
             Align(
               alignment: Alignment.centerRight,
@@ -839,9 +839,9 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             children: [
               const Icon(Icons.album_rounded, color: AppColors.primary, size: 20),
               const SizedBox(width: 8),
-              const Text(
-                '蓝光原盘 BDMV 流清单',
-                style: TextStyle(
+              Text(
+                source.isIso ? 'ISO 光盘镜像流清单' : '蓝光原盘 BDMV 流清单',
+                style: const TextStyle(
                   color: AppColors.textPrimary,
                   fontSize: 16,
                   fontWeight: FontWeight.w700,
@@ -859,14 +859,16 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
           const SizedBox(height: 10),
           if (_bdmvError != null)
             Text(
-              '无法加载 BDMV 清单: $_bdmvError',
+              '无法加载${source.isIso ? ' ISO ' : ' BDMV '}清单: $_bdmvError',
               style: const TextStyle(color: AppColors.danger, fontSize: 13),
             )
           else if (_bdmvManifest != null) ...[
             if (_bdmvManifest!.videoStreams.isEmpty)
-              const Text(
-                '未发现可播放的 .m2ts 视频流文件',
-                style: TextStyle(color: AppColors.textSecondary, fontSize: 13),
+              Text(
+                source.isIso
+                    ? '未在 ISO 镜像中发现可播放的视频流文件（.m2ts / .vob）'
+                    : '未发现可播放的 .m2ts 视频流文件',
+                style: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
               )
             else
               ..._bdmvManifest!.videoStreams.take(8).map(
