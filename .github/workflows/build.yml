@@ -114,20 +114,23 @@ jobs:
           mkdir -p dist
           cp build/app/outputs/flutter-apk/qingzhou-deck-*-release.apk dist/
 
-      - name: Build Universal APK
-        env:
-          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
-          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
-          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
-        run: |
-          flutter build apk --release ${BUILD_ARGS}
-          cp build/app/outputs/flutter-apk/app-release.apk dist/qingzhou-deck-android-universal.apk
-
-      - name: Upload Android Artifacts
+      - name: Upload Android arm64-v8a APK
         uses: actions/upload-artifact@v7
         with:
-          name: qingzhou-deck-android
-          path: dist/*.apk
+          path: dist/qingzhou-deck-arm64-v8a-release.apk
+          archive: false
+
+      - name: Upload Android armeabi-v7a APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/qingzhou-deck-armeabi-v7a-release.apk
+          archive: false
+
+      - name: Upload Android x86_64 APK
+        uses: actions/upload-artifact@v7
+        with:
+          path: dist/qingzhou-deck-x86_64-release.apk
+          archive: false
 
   build-windows:
     name: Build Windows Installer Zip
@@ -174,8 +177,8 @@ jobs:
       - name: Upload Windows Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: qingzhou-deck-windows
           path: dist/qingzhou-deck-windows-x64.zip
+          archive: false
 
   build-macos:
     name: Build macOS DMG
@@ -227,8 +230,8 @@ jobs:
       - name: Upload macOS Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: qingzhou-deck-macos
           path: dist/qingzhou-deck-macos.dmg
+          archive: false
 
   build-linux:
     name: Build Linux Bundle
@@ -288,8 +291,8 @@ jobs:
       - name: Upload Linux Artifacts
         uses: actions/upload-artifact@v7
         with:
-          name: qingzhou-deck-linux
           path: dist/qingzhou-deck-linux-x64.tar.gz
+          archive: false
 
   release:
     name: Publish Release Assets

@@ -33,7 +33,7 @@ flutter build apk --release --split-per-abi
 
 - **触发时机**：推送或 PR 到 `main` / `dev` 分支时自动运行代码检查、测试与多平台构建；在 GitHub 发布 `Release`（或手动触发 `workflow_dispatch`）时自动打包全平台产物。
 - **自动产出安装包**（发布 Release 时自动附带 `SHA256SUMS.txt` 并上传至 Release 附件）：
-  - Android：`qingzhou-deck-arm64-v8a-release.apk`、`qingzhou-deck-armeabi-v7a-release.apk`、`qingzhou-deck-x86_64-release.apk`、`qingzhou-deck-android-universal.apk`
+  - Android：`qingzhou-deck-arm64-v8a-release.apk`、`qingzhou-deck-armeabi-v7a-release.apk`、`qingzhou-deck-x86_64-release.apk`（分架构精简包，主流手机推荐 `arm64-v8a`）
   - Windows：`qingzhou-deck-windows-x64.zip`
   - macOS：`qingzhou-deck-macos.dmg`
   - Linux：`qingzhou-deck-linux-x64.tar.gz`
