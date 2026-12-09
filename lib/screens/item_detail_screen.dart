@@ -13,11 +13,18 @@ class ItemDetailScreen extends StatefulWidget {
     required this.session,
     required this.itemId,
     this.initialItem,
+    this.onPlaySource,
   });
 
   final SessionController session;
   final int itemId;
   final MediaItem? initialItem;
+  final Future<bool?> Function(
+    ItemDetail detail,
+    MediaSource source,
+    BdmvFile? bdmvFile,
+    int resumePositionSec,
+  )? onPlaySource;
 
   @override
   State<ItemDetailScreen> createState() => _ItemDetailScreenState();
@@ -30,6 +37,8 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
   bool _hasMutations = false;
 
   int _selectedSourceIdx = 0;
+  int? _lastSourceTapIdx;
+  DateTime? _lastSourceTapAt;
 
   // For Series -> Seasons -> Episodes
   int _selectedSeasonIdx = 0;
@@ -205,18 +214,46 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
     final resume = d.userData?.isWatched == true
         ? 0
         : (d.userData?.positionSec ?? 0);
-    final changed = await AppRoutes.playItemDetail(
-      context,
-      widget.session,
-      d,
-      source: chosen,
-      bdmvFile: bdmvFile,
-      resumePositionSec: resume,
-    );
+    final changed = widget.onPlaySource != null
+        ? await widget.onPlaySource!(d, chosen, bdmvFile, resume)
+        : await AppRoutes.playItemDetail(
+            context,
+            widget.session,
+            d,
+            source: chosen,
+            bdmvFile: bdmvFile,
+            resumePositionSec: resume,
+          );
     if (changed == true && mounted) {
       _hasMutations = true;
       _load(silent: true);
     }
+  }
+
+  void _handleSourceChipTap(int index, List<MediaSource> sources) {
+    final now = DateTime.now();
+    final isDoubleTap = _lastSourceTapIdx == index &&
+        _lastSourceTapAt != null &&
+        now.difference(_lastSourceTapAt!) <= const Duration(milliseconds: 450);
+
+    if (index != _selectedSourceIdx) {
+      setState(() => _selectedSourceIdx = index);
+      if (sources[index].isBdmv) {
+        _loadBdmvManifest(sources[index]);
+      } else {
+        setState(() => _bdmvManifest = null);
+      }
+    }
+
+    if (isDoubleTap) {
+      _lastSourceTapIdx = null;
+      _lastSourceTapAt = null;
+      _playCurrentSource();
+      return;
+    }
+
+    _lastSourceTapIdx = index;
+    _lastSourceTapAt = now;
   }
 
   @override
@@ -702,7 +739,15 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
             ],
           ),
           if (sources.length > 1) ...[
-            const SizedBox(height: 12),
+            const SizedBox(height: 6),
+            const Text(
+              '单击切换版本详情，双击版本标签可直接播放',
+              style: TextStyle(
+                color: AppColors.textMuted,
+                fontSize: 12,
+              ),
+            ),
+            const SizedBox(height: 10),
             Wrap(
               spacing: 8,
               runSpacing: 8,
@@ -711,14 +756,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                   ChoiceChip(
                     label: Text(sources[i].displayTitle),
                     selected: i == _selectedSourceIdx,
-                    onSelected: (_) {
-                      setState(() => _selectedSourceIdx = i);
-                      if (sources[i].isBdmv) {
-                        _loadBdmvManifest(sources[i]);
-                      } else {
-                        setState(() => _bdmvManifest = null);
-                      }
-                    },
+                    onSelected: (_) => _handleSourceChipTap(i, sources),
                   ),
               ],
             ),
@@ -769,6 +807,17 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                 streams: selected.subtitleStreams,
               ),
             ],
+          ],
+          if (sources.length > 1 && !selected.isBdmv) ...[
+            const SizedBox(height: 12),
+            Align(
+              alignment: Alignment.centerRight,
+              child: FilledButton.tonalIcon(
+                onPressed: _playCurrentSource,
+                icon: const Icon(Icons.play_arrow_rounded, size: 18),
+                label: const Text('播放此版本'),
+              ),
+            ),
           ],
         ],
       ),

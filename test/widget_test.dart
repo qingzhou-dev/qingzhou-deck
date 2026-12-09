@@ -165,6 +165,55 @@ void main() {
     await tester.pumpAndSettle();
     expect(find.text('登录暂时受限'), findsNothing);
   });
+
+  testWidgets('ItemDetailScreen double-tapping a source version chip triggers playback', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(800, 900);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final session = _FakeAuthenticatedSession();
+    final playedSourceIds = <int>[];
+
+    await tester.pumpWidget(
+      MaterialApp(
+        home: ItemDetailScreen(
+          session: session,
+          itemId: 100,
+          onPlaySource: (detail, source, bdmvFile, resumeSec) async {
+            playedSourceIds.add(source.id);
+            return false;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+
+    final secondVersionChip = find.widgetWithText(ChoiceChip, '导演剪辑版 · 1080P · H264');
+    expect(secondVersionChip, findsOneWidget);
+
+    // Single tap only selects the version and updates displayed relPath without playing.
+    await tester.tap(secondVersionChip);
+    await tester.pumpAndSettle();
+    expect(playedSourceIds, isEmpty);
+    expect(find.text('Multi.Version.2025.1080p.Directors.Cut.mkv'), findsOneWidget);
+
+    // Wait past double-tap window, then double-tap the chip to play directly.
+    await tester.pump(const Duration(milliseconds: 500));
+    await tester.tap(secondVersionChip);
+    await tester.pump(const Duration(milliseconds: 100));
+    await tester.tap(secondVersionChip);
+    await tester.pumpAndSettle();
+    expect(playedSourceIds, [602]);
+
+    // Inline "播放此版本" button also plays the currently selected version.
+    await tester.tap(find.text('播放此版本'));
+    await tester.pumpAndSettle();
+    expect(playedSourceIds, [602, 602]);
+  });
 }
 
 class _FakeAuthErrorSession extends SessionController {
@@ -268,6 +317,45 @@ class _FakeAuthenticatedSession extends SessionController {
               },
             },
           ])),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
+      if (req.url.path == '/api/v1/items/100') {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode({
+            'item': {
+              'id': 100,
+              'library_id': 1,
+              'item_type': 'movie',
+              'title': '多版本测试电影',
+              'year': 2025,
+            },
+            'sources': [
+              {
+                'id': 601,
+                'media_item_id': 100,
+                'source_type': 'file',
+                'source_role': 'main',
+                'rel_path': 'Multi.Version.2025.2160p.mkv',
+                'width': 3840,
+                'height': 2160,
+                'video_codec': 'hevc',
+                'hdr_type': 'HDR10',
+              },
+              {
+                'id': 602,
+                'media_item_id': 100,
+                'source_type': 'file',
+                'source_role': 'main',
+                'edition': '导演剪辑版',
+                'rel_path': 'Multi.Version.2025.1080p.Directors.Cut.mkv',
+                'width': 1920,
+                'height': 1080,
+                'video_codec': 'h264',
+              },
+            ],
+          })),
           200,
           headers: {'content-type': 'application/json; charset=utf-8'},
         );
