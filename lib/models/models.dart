@@ -379,6 +379,12 @@ class MediaStream {
     required this.relPath,
   });
 
+  String get fileName {
+    final normalized = relPath.replaceAll('\\', '/');
+    final idx = normalized.lastIndexOf('/');
+    return idx >= 0 ? normalized.substring(idx + 1) : normalized;
+  }
+
   String get displayLabel {
     final parts = <String>[];
     if (title.isNotEmpty) parts.add(title);

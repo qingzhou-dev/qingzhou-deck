@@ -186,8 +186,12 @@ class DockApiClient {
     return '$_baseUrl/api/v1/stream/$sourceId?token=${Uri.encodeQueryComponent(playbackToken)}';
   }
 
-  String subtitleUrl(int streamId, String playbackToken) {
-    return '$_baseUrl/api/v1/subtitles/$streamId?token=${Uri.encodeQueryComponent(playbackToken)}';
+  String subtitleUrl(int streamId, String playbackToken, {String? filename}) {
+    final tok = Uri.encodeQueryComponent(playbackToken);
+    if (filename != null && filename.isNotEmpty) {
+      return '$_baseUrl/api/v1/subtitles/$streamId/${Uri.encodeComponent(filename)}?token=$tok';
+    }
+    return '$_baseUrl/api/v1/subtitles/$streamId?token=$tok';
   }
 
   // --- Health & Auth ---

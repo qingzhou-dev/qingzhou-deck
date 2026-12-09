@@ -1,9 +1,33 @@
 import 'dart:io';
 
+import 'package:flutter/painting.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 
 import 'mpv_tuning_types.dart';
+
+/// Enable libass on desktop and iOS where system fonts are natively available.
+/// On Android, keep Flutter's SubtitleView for text subtitles so CJK fonts always render reliably,
+/// while selectively toggling mpv's `sub-visibility` for bitmap subtitles (PGS/DVD).
+bool shouldEnableLibass() => !Platform.isAndroid;
+
+SubtitleViewConfiguration buildSubtitleViewConfig() {
+  return const SubtitleViewConfiguration(
+    style: TextStyle(
+      height: 1.35,
+      fontSize: 34.0,
+      color: Color(0xFFFFFFFF),
+      fontWeight: FontWeight.w600,
+      backgroundColor: Color(0x00000000),
+      shadows: [
+        Shadow(offset: Offset(0, 1.5), blurRadius: 4.0, color: Color(0xE6000000)),
+        Shadow(offset: Offset(1.0, 0), blurRadius: 3.0, color: Color(0xCC000000)),
+        Shadow(offset: Offset(-1.0, 0), blurRadius: 3.0, color: Color(0xCC000000)),
+      ],
+    ),
+    padding: EdgeInsets.fromLTRB(20.0, 0.0, 20.0, 28.0),
+  );
+}
 
 String _hwdecStringForMode(HwdecMode mode) {
   if (!Platform.isAndroid) {
@@ -34,6 +58,9 @@ VideoControllerConfiguration buildVideoControllerConfig({
 Future<void> configurePlayerAvSync(
   Player player, {
   AndroidAudioOut androidAudioOut = AndroidAudioOut.opensles,
+  double audioDelaySec = 0.0,
+  bool stereoDownmix = false,
+  HwdecMode hwdecMode = HwdecMode.copySafe,
 }) async {
   final platform = player.platform;
   if (platform is! NativePlayer) return;
@@ -45,12 +72,20 @@ Future<void> configurePlayerAvSync(
   await platform.setProperty('hr-seek-framedrop', 'no');
   await platform.setProperty('demuxer-readahead-secs', '30');
   await platform.setProperty('cache-secs', '60');
+  await platform.setProperty('sub-codepage', 'auto');
+  await platform.setProperty('hwdec', _hwdecStringForMode(hwdecMode));
+  await platform.setProperty('audio-channels', stereoDownmix ? 'stereo' : 'auto-safe');
+  await platform.setProperty('audio-delay', audioDelaySec.toStringAsFixed(2));
   if (Platform.isAndroid) {
     await setMpvAndroidAudioOut(player, androidAudioOut);
   }
 }
 
-Future<void> setMpvAndroidAudioOut(Player player, AndroidAudioOut mode) async {
+Future<void> setMpvAndroidAudioOut(
+  Player player,
+  AndroidAudioOut mode, {
+  bool reload = false,
+}) async {
   if (!Platform.isAndroid) return;
   final platform = player.platform;
   if (platform is! NativePlayer) return;
@@ -59,6 +94,19 @@ Future<void> setMpvAndroidAudioOut(Player player, AndroidAudioOut mode) async {
     AndroidAudioOut.audiotrack => 'audiotrack,opensles',
   };
   await platform.setProperty('ao', ao);
+  if (reload) {
+    await reloadMpvAudio(player);
+  }
+}
+
+Future<void> reloadMpvAudio(Player player) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) return;
+  try {
+    await platform.command(['ao-reload']);
+  } catch (_) {
+    // Ignore if active stream has not opened an audio output yet.
+  }
 }
 
 Future<void> setMpvAudioDelay(Player player, double seconds) async {
@@ -80,8 +128,34 @@ Future<void> setMpvHardwareDecoding(Player player, bool enabled) async {
   );
 }
 
-Future<void> setMpvStereoDownmix(Player player, bool enabled) async {
+Future<void> setMpvStereoDownmix(
+  Player player,
+  bool enabled, {
+  bool reload = false,
+}) async {
   final platform = player.platform;
   if (platform is! NativePlayer) return;
   await platform.setProperty('audio-channels', enabled ? 'stereo' : 'auto-safe');
+  if (reload) {
+    await reloadMpvAudio(player);
+  }
+}
+
+Future<String?> getMpvProperty(Player player, String name) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) return null;
+  try {
+    final val = (await platform.getProperty(name)).trim();
+    return val.isEmpty ? null : val;
+  } catch (_) {
+    return null;
+  }
+}
+
+Future<void> setMpvSubVisibility(Player player, bool visible) async {
+  final platform = player.platform;
+  if (platform is! NativePlayer) return;
+  try {
+    await platform.setProperty('sub-visibility', visible ? 'yes' : 'no');
+  } catch (_) {}
 }

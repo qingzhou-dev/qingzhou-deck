@@ -44,6 +44,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
   BdmvFile? _activeBdmvFile;
   String? _playbackToken;
   int? _activeExternalSubtitleId;
+  String? _resolvedAudioTrackId;
+  String? _resolvedSubtitleTrackId;
+  final Map<int, String> _externalSubMpvIds = {};
+  final Set<String> _loadedExternalMpvIds = {};
+  int _openGeneration = 0;
 
   bool _initializing = true;
   String? _error;
@@ -71,7 +76,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
   int _pendingSeekSec = 0;
   int _lastReportedSec = -1;
   bool _reportedProgress = false;
-  bool _avSyncConfigured = false;
   bool _prefsLoaded = false;
   double _audioDelaySec = 0.0;
   HwdecMode _hwdecMode = HwdecMode.copySafe;
@@ -119,6 +123,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       configuration: PlayerConfiguration(
         title: _detail.item.title,
         bufferSize: 64 * 1024 * 1024,
+        libass: shouldEnableLibass(),
       ),
     );
     _videoController = VideoController(
@@ -216,10 +221,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _player.stream.tracks.listen((tracks) {
         if (!mounted) return;
         setState(() => _tracks = tracks);
+        _syncActiveMpvTrackIds();
       }),
       _player.stream.track.listen((track) {
         if (!mounted) return;
         setState(() => _activeTrack = track);
+        _syncActiveMpvTrackIds();
       }),
       _player.stream.completed.listen((completed) {
         if (!mounted || !completed) return;
@@ -275,6 +282,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       return 'hwdec_warning';
     }
     return lower.replaceAll(RegExp(r'\d+'), '#');
+  }
+
+  void _showWarningMessage(String key, String message) {
+    if (!mounted) return;
+    _lastWarningKey = key;
+    _lastWarningAt = DateTime.now();
+    _warningDismissTimer?.cancel();
+    setState(() => _warningBanner = message);
+    _warningDismissTimer = Timer(const Duration(seconds: 4), () {
+      if (mounted) {
+        setState(() => _warningBanner = null);
+      }
+    });
   }
 
   void _handlePlayerWarning(String raw) {
@@ -443,12 +463,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
     BdmvFile? bdmvFile,
     int? seekSec,
   }) async {
+    final openGen = ++_openGeneration;
     setState(() {
       _initializing = true;
       _error = null;
       _activeSource = source;
       _activeBdmvFile = bdmvFile;
       _activeExternalSubtitleId = null;
+      _resolvedAudioTrackId = null;
+      _resolvedSubtitleTrackId = null;
+      _externalSubMpvIds.clear();
+      _loadedExternalMpvIds.clear();
       _duration = Duration.zero;
       if (seekSec != null) {
         _pendingSeekSec = seekSec;
@@ -468,11 +493,13 @@ class _PlayerScreenState extends State<PlayerScreen> {
     try {
       final api = widget.session.api;
       final tokenResp = await api.issuePlaybackToken(source.id);
+      if (!mounted || openGen != _openGeneration) return;
       _playbackToken = tokenResp.token;
 
       String streamUrl;
       if (source.isBdmv) {
         final manifest = await api.getBdmvManifest(source.id, tokenResp.token);
+        if (!mounted || openGen != _openGeneration) return;
         _bdmvManifest = manifest;
         BdmvFile? chosen = bdmvFile;
         if (chosen == null && manifest.videoStreams.isNotEmpty) {
@@ -490,17 +517,17 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
 
       await _ensureSyncPrefsLoaded();
+      if (!mounted || openGen != _openGeneration) return;
 
-      if (!_avSyncConfigured) {
-        await configurePlayerAvSync(
-          _player,
-          androidAudioOut: _androidAudioOut,
-        );
-        _avSyncConfigured = true;
-      }
-
-      if (_hwdecMode != HwdecMode.copySafe) {
-        await setMpvHwdecMode(_player, _hwdecMode);
+      await configurePlayerAvSync(
+        _player,
+        androidAudioOut: _androidAudioOut,
+        audioDelaySec: _audioDelaySec,
+        stereoDownmix: _stereoDownmix,
+        hwdecMode: _hwdecMode,
+      );
+      if (!shouldEnableLibass()) {
+        await setMpvSubVisibility(_player, false);
       }
 
       final startDur = _pendingSeekSec > 0
@@ -509,33 +536,29 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _didInitialSeek = startDur != null;
       _pendingSeekSec = 0;
 
+      // Subscribe before open so we don't miss the initial track-list emission.
+      final initialTracksFuture = _player.stream.tracks
+          .firstWhere(
+            (t) =>
+                t.video.length > 2 ||
+                t.audio.length > 2 ||
+                t.subtitle.length > 2,
+          )
+          .timeout(const Duration(milliseconds: 1800))
+          .catchError((_) => const Tracks());
+
       await _player.open(
         Media(streamUrl, start: startDur),
         play: true,
       );
+      if (!mounted || openGen != _openGeneration) return;
 
-      if (_audioDelaySec.abs() >= 0.01) {
-        await setMpvAudioDelay(_player, _audioDelaySec);
-      }
-      if (_stereoDownmix) {
-        await setMpvStereoDownmix(_player, true);
-      }
+      setState(() => _initializing = false);
 
-      // Auto-load default external subtitle if present.
-      final extSubs = source.externalSubtitles;
-      if (extSubs.isNotEmpty) {
-        final preferred = extSubs.firstWhere(
-          (s) => s.isDefault,
-          orElse: () => extSubs.first,
-        );
-        await _selectExternalSubtitle(preferred);
-      }
-
-      if (mounted) {
-        setState(() => _initializing = false);
-      }
+      // Load default/preferred external subtitle after initial demux without blocking or failing playback.
+      unawaited(_autoLoadPreferredSubtitle(source, openGen, initialTracksFuture));
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted || openGen != _openGeneration) return;
       setState(() {
         _error = e.toString();
         _initializing = false;
@@ -543,20 +566,201 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
-  Future<void> _selectExternalSubtitle(MediaStream sub) async {
-    final tok = _playbackToken;
-    if (tok == null || tok.isEmpty) return;
-    final url = widget.session.api.subtitleUrl(sub.id, tok);
-    await _player.setSubtitleTrack(
-      SubtitleTrack.uri(
-        url,
-        title: sub.title.isNotEmpty ? sub.title : sub.displayLabel,
-        language: sub.language.isNotEmpty ? sub.language : null,
-      ),
-    );
-    if (mounted) {
-      setState(() => _activeExternalSubtitleId = sub.id);
+  MediaStream _pickPreferredExternalSubtitle(List<MediaStream> extSubs) {
+    final explicitDefault = extSubs.where((s) => s.isDefault).toList();
+    if (explicitDefault.isNotEmpty) return explicitDefault.first;
+
+    const langPriority = ['zh-hans', 'zh', 'chi', 'zho', 'zh-hant'];
+    for (final lang in langPriority) {
+      for (final sub in extSubs) {
+        if (sub.language.toLowerCase() == lang) {
+          return sub;
+        }
+      }
     }
+    return extSubs.first;
+  }
+
+  Future<void> _autoLoadPreferredSubtitle(
+    MediaSource source,
+    int openGen,
+    Future<Tracks> initialTracksFuture,
+  ) async {
+    final extSubs = source.externalSubtitles;
+    if (extSubs.isEmpty) return;
+
+    await initialTracksFuture;
+    if (!mounted || openGen != _openGeneration) return;
+
+    final preferred = _pickPreferredExternalSubtitle(extSubs);
+    try {
+      await _selectExternalSubtitle(preferred);
+    } catch (e) {
+      _showWarningMessage(
+        'ext_sub_error',
+        '外挂字幕加载失败（可在「字幕」中重试或切换）：$e',
+      );
+    }
+  }
+
+  Future<void> _syncActiveMpvTrackIds() async {
+    final aid = await getMpvProperty(_player, 'aid');
+    final sid = await getMpvProperty(_player, 'sid');
+    if (!mounted) return;
+
+    var nextExtId = _activeExternalSubtitleId;
+    if (sid == 'no') {
+      nextExtId = null;
+    } else if (sid != null && sid != 'auto') {
+      final matched = _externalSubMpvIds.entries
+          .where((e) => e.value == sid)
+          .map((e) => e.key)
+          .firstOrNull;
+      if (matched != null) {
+        nextExtId = matched;
+      } else if (!_loadedExternalMpvIds.contains(sid)) {
+        nextExtId = null;
+      }
+    }
+
+    if (aid != _resolvedAudioTrackId ||
+        sid != _resolvedSubtitleTrackId ||
+        nextExtId != _activeExternalSubtitleId) {
+      setState(() {
+        _resolvedAudioTrackId = aid;
+        _resolvedSubtitleTrackId = sid;
+        _activeExternalSubtitleId = nextExtId;
+      });
+    }
+    await _syncSubtitleVisibility();
+  }
+
+  bool _isBitmapSubtitleCodec(String? codec) {
+    final c = (codec ?? '').toLowerCase();
+    return c.contains('pgs') ||
+        c.contains('dvd') ||
+        c.contains('dvb') ||
+        c.contains('vob') ||
+        c.contains('xsub') ||
+        c == 'sup' ||
+        c == 'idx' ||
+        c == 'sub';
+  }
+
+  String _effectiveAudioTrackId() {
+    if (_activeTrack.audio.id != 'auto') {
+      return _activeTrack.audio.id;
+    }
+    return _resolvedAudioTrackId ?? 'auto';
+  }
+
+  String _effectiveSubtitleTrackId() {
+    if (_activeTrack.subtitle.id != 'auto' && !_activeTrack.subtitle.uri) {
+      return _activeTrack.subtitle.id;
+    }
+    return _resolvedSubtitleTrackId ?? 'auto';
+  }
+
+  Future<void> _syncSubtitleVisibility() async {
+    if (shouldEnableLibass()) return;
+    final sid = _effectiveSubtitleTrackId();
+    if (sid == 'no') {
+      await setMpvSubVisibility(_player, false);
+      return;
+    }
+    bool isBitmap = false;
+    final extId = _activeExternalSubtitleId;
+    if (extId != null) {
+      final ext = _activeSource.externalSubtitles
+          .where((s) => s.id == extId)
+          .firstOrNull;
+      isBitmap = _isBitmapSubtitleCodec(ext?.codec);
+    } else if (sid != 'auto') {
+      final emb = _tracks.subtitle.where((t) => t.id == sid).firstOrNull;
+      isBitmap = _isBitmapSubtitleCodec(emb?.codec);
+    }
+    await setMpvSubVisibility(_player, isBitmap);
+  }
+
+  Future<void> _selectExternalSubtitle(MediaStream sub) async {
+    final lowerCodec = sub.codec.toLowerCase();
+    if (lowerCodec == 'idx' || lowerCodec == 'sub') {
+      _showWarningMessage(
+        'vobsub_external',
+        '外挂 VobSub (.idx/.sub) 在远程直链模式下可能无法完整显示，建议使用内封字幕或 .srt/.ass',
+      );
+    }
+
+    final existingMpvId = _externalSubMpvIds[sub.id];
+    if (existingMpvId != null) {
+      final existingTrack =
+          _tracks.subtitle.where((t) => t.id == existingMpvId).firstOrNull;
+      if (existingTrack != null) {
+        await _player.setSubtitleTrack(existingTrack);
+        if (mounted) {
+          setState(() {
+            _activeExternalSubtitleId = sub.id;
+            _resolvedSubtitleTrackId = existingMpvId;
+          });
+        }
+        await _syncSubtitleVisibility();
+        return;
+      }
+    }
+
+    var tok = _playbackToken;
+    if (tok == null || tok.isEmpty) {
+      final refreshed = await widget.session.api.issuePlaybackToken(_activeSource.id);
+      tok = refreshed.token;
+      _playbackToken = tok;
+    }
+
+    Future<void> loadWithToken(String token) async {
+      final url = widget.session.api.subtitleUrl(
+        sub.id,
+        token,
+        filename: sub.fileName,
+      );
+      await _player.setSubtitleTrack(
+        SubtitleTrack.uri(
+          url,
+          title: sub.title.isNotEmpty ? sub.title : sub.displayLabel,
+          language: sub.language.isNotEmpty ? sub.language : null,
+        ),
+      );
+    }
+
+    try {
+      await loadWithToken(tok);
+    } catch (_) {
+      // Refresh playback token once in case a paused session exceeded token TTL.
+      final refreshed = await widget.session.api.issuePlaybackToken(_activeSource.id);
+      _playbackToken = refreshed.token;
+      await loadWithToken(refreshed.token);
+    }
+
+    String? assignedSid;
+    for (var attempt = 0; attempt < 6; attempt++) {
+      assignedSid = await getMpvProperty(_player, 'sid');
+      if (assignedSid != null &&
+          assignedSid != 'no' &&
+          assignedSid != 'auto' &&
+          !_loadedExternalMpvIds.contains(assignedSid)) {
+        break;
+      }
+      await Future<void>.delayed(const Duration(milliseconds: 60));
+    }
+
+    if (!mounted) return;
+    setState(() {
+      _activeExternalSubtitleId = sub.id;
+      if (assignedSid != null && assignedSid != 'no' && assignedSid != 'auto') {
+        _externalSubMpvIds[sub.id] = assignedSid;
+        _loadedExternalMpvIds.add(assignedSid);
+        _resolvedSubtitleTrackId = assignedSid;
+      }
+    });
+    await _syncSubtitleVisibility();
   }
 
   Future<void> _sendProgressReport({bool forceComplete = false}) async {
@@ -799,8 +1003,35 @@ class _PlayerScreenState extends State<PlayerScreen> {
     }
   }
 
+  String _formatAudioTrackTitle(AudioTrack track) {
+    final parts = <String>[
+      if (track.title != null && track.title!.isNotEmpty) track.title!,
+      if (track.language != null && track.language!.isNotEmpty)
+        track.language!.toUpperCase(),
+      if (track.codec != null && track.codec!.isNotEmpty)
+        track.codec!.toUpperCase(),
+      if (track.channels != null && track.channels!.isNotEmpty)
+        track.channels!
+      else if ((track.channelscount ?? 0) > 0)
+        '${track.channelscount}ch',
+    ];
+    return parts.isEmpty ? '音轨 ${track.id}' : parts.join(' · ');
+  }
+
+  String _formatSubtitleTrackTitle(SubtitleTrack track) {
+    final parts = <String>[
+      if (track.title != null && track.title!.isNotEmpty) track.title!,
+      if (track.language != null && track.language!.isNotEmpty)
+        track.language!.toUpperCase(),
+      if (track.codec != null && track.codec!.isNotEmpty)
+        track.codec!.toUpperCase(),
+    ];
+    return parts.isEmpty ? '字幕 ${track.id}' : parts.join(' · ');
+  }
+
   void _showAudioSheet() {
     final embedded = _tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
+    final activeAudioId = _effectiveAudioTrackId();
     showModalBottomSheet<void>(
       context: context,
       backgroundColor: AppColors.surface,
@@ -833,35 +1064,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 for (final track in embedded)
                   ListTile(
                     leading: Icon(
-                      _activeTrack.audio.id == track.id
+                      activeAudioId == track.id
                           ? Icons.radio_button_checked
                           : Icons.radio_button_off,
-                      color: _activeTrack.audio.id == track.id
+                      color: activeAudioId == track.id
                           ? AppColors.primary
                           : AppColors.textSecondary,
                     ),
                     title: Text(
-                      [
-                        if (track.title != null && track.title!.isNotEmpty)
-                          track.title!,
-                        if (track.language != null && track.language!.isNotEmpty)
-                          track.language!.toUpperCase(),
-                        if (track.codec != null && track.codec!.isNotEmpty)
-                          track.codec!.toUpperCase(),
-                      ].join(' · ').isEmpty
-                          ? '音轨 ${track.id}'
-                          : [
-                              if (track.title != null && track.title!.isNotEmpty)
-                                track.title!,
-                              if (track.language != null &&
-                                  track.language!.isNotEmpty)
-                                track.language!.toUpperCase(),
-                              if (track.codec != null && track.codec!.isNotEmpty)
-                                track.codec!.toUpperCase(),
-                            ].join(' · '),
+                      _formatAudioTrackTitle(track),
                       style: const TextStyle(color: AppColors.textPrimary),
                     ),
                     onTap: () {
+                      setState(() => _resolvedAudioTrackId = track.id);
                       _player.setAudioTrack(track);
                       Navigator.of(ctx).pop();
                     },
@@ -885,7 +1100,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 onChanged: (v) async {
                   setState(() => _stereoDownmix = v);
                   setSheetState(() {});
-                  await setMpvStereoDownmix(_player, v);
+                  await setMpvStereoDownmix(_player, v, reload: true);
                   await _saveAudioSyncPref(stereoDownmix: v);
                 },
               ),
@@ -928,7 +1143,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                 final mode = option.$1;
                                 setState(() => _androidAudioOut = mode);
                                 setSheetState(() {});
-                                await setMpvAndroidAudioOut(_player, mode);
+                                await setMpvAndroidAudioOut(
+                                  _player,
+                                  mode,
+                                  reload: true,
+                                );
                                 await _saveAudioSyncPref(androidAudioOut: mode);
                               },
                             ),
@@ -948,8 +1167,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
   void _showSubtitleSheet() {
     final external = _activeSource.externalSubtitles;
     final embedded = _tracks.subtitle
-        .where((t) => t.id != 'auto' && t.id != 'no' && !t.uri)
+        .where(
+          (t) =>
+              t.id != 'auto' &&
+              t.id != 'no' &&
+              !t.uri &&
+              !_loadedExternalMpvIds.contains(t.id),
+        )
         .toList();
+    final activeSubId = _effectiveSubtitleTrackId();
 
     showModalBottomSheet<void>(
       context: context,
@@ -972,17 +1198,21 @@ class _PlayerScreenState extends State<PlayerScreen> {
             ),
             ListTile(
               leading: Icon(
-                _activeTrack.subtitle.id == 'no'
+                activeSubId == 'no'
                     ? Icons.radio_button_checked
                     : Icons.radio_button_off,
-                color: _activeTrack.subtitle.id == 'no'
+                color: activeSubId == 'no'
                     ? AppColors.primary
                     : AppColors.textSecondary,
               ),
               title: const Text('关闭字幕', style: TextStyle(color: AppColors.textPrimary)),
               onTap: () {
                 _player.setSubtitleTrack(SubtitleTrack.no());
-                setState(() => _activeExternalSubtitleId = null);
+                setState(() {
+                  _activeExternalSubtitleId = null;
+                  _resolvedSubtitleTrackId = 'no';
+                });
+                _syncSubtitleVisibility();
                 Navigator.of(ctx).pop();
               },
             ),
@@ -997,10 +1227,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
               for (final sub in external)
                 ListTile(
                   leading: Icon(
-                    _activeExternalSubtitleId == sub.id
+                    _activeExternalSubtitleId == sub.id ||
+                            (_externalSubMpvIds[sub.id] != null &&
+                                activeSubId == _externalSubMpvIds[sub.id])
                         ? Icons.radio_button_checked
                         : Icons.radio_button_off,
-                    color: _activeExternalSubtitleId == sub.id
+                    color: _activeExternalSubtitleId == sub.id ||
+                            (_externalSubMpvIds[sub.id] != null &&
+                                activeSubId == _externalSubMpvIds[sub.id])
                         ? AppColors.primary
                         : AppColors.textSecondary,
                   ),
@@ -1010,7 +1244,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   ),
                   onTap: () async {
                     Navigator.of(ctx).pop();
-                    await _selectExternalSubtitle(sub);
+                    try {
+                      await _selectExternalSubtitle(sub);
+                    } catch (e) {
+                      _showWarningMessage('ext_sub_error', '外挂字幕加载失败：$e');
+                    }
                   },
                 ),
             ],
@@ -1025,39 +1263,25 @@ class _PlayerScreenState extends State<PlayerScreen> {
               for (final track in embedded)
                 ListTile(
                   leading: Icon(
-                    _activeExternalSubtitleId == null &&
-                            _activeTrack.subtitle.id == track.id
+                    _activeExternalSubtitleId == null && activeSubId == track.id
                         ? Icons.radio_button_checked
                         : Icons.radio_button_off,
                     color: _activeExternalSubtitleId == null &&
-                            _activeTrack.subtitle.id == track.id
+                            activeSubId == track.id
                         ? AppColors.primary
                         : AppColors.textSecondary,
                   ),
                   title: Text(
-                    [
-                      if (track.title != null && track.title!.isNotEmpty)
-                        track.title!,
-                      if (track.language != null && track.language!.isNotEmpty)
-                        track.language!.toUpperCase(),
-                      if (track.codec != null && track.codec!.isNotEmpty)
-                        track.codec!.toUpperCase(),
-                    ].join(' · ').isEmpty
-                        ? '字幕 ${track.id}'
-                        : [
-                            if (track.title != null && track.title!.isNotEmpty)
-                              track.title!,
-                            if (track.language != null &&
-                                track.language!.isNotEmpty)
-                              track.language!.toUpperCase(),
-                            if (track.codec != null && track.codec!.isNotEmpty)
-                              track.codec!.toUpperCase(),
-                          ].join(' · '),
+                    _formatSubtitleTrackTitle(track),
                     style: const TextStyle(color: AppColors.textPrimary),
                   ),
                   onTap: () {
-                    setState(() => _activeExternalSubtitleId = null);
+                    setState(() {
+                      _activeExternalSubtitleId = null;
+                      _resolvedSubtitleTrackId = track.id;
+                    });
                     _player.setSubtitleTrack(track);
+                    _syncSubtitleVisibility();
                     Navigator.of(ctx).pop();
                   },
                 ),
@@ -1324,6 +1548,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                         child: Video(
                           controller: _videoController,
                           controls: NoVideoControls,
+                          subtitleViewConfiguration: buildSubtitleViewConfig(),
                         ),
                       ),
                     ),

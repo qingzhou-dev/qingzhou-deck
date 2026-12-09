@@ -1,0 +1,318 @@
+name: CI & Release Build
+
+on:
+  push:
+    branches:
+      - main
+      - dev
+  pull_request:
+    branches:
+      - main
+      - dev
+  release:
+    types: [published]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name != 'release' }}
+
+env:
+  FLUTTER_VERSION: '3.50.1'
+
+jobs:
+  test:
+    name: Analyze & Test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Install Dependencies
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Run Tests
+        run: flutter test
+
+  build-android:
+    name: Build Android APK
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Java 17
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+          cache: gradle
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Resolve Build Version
+        shell: bash
+        run: |
+          BUILD_ARGS=""
+          if [ "${{ github.event_name }}" = "release" ]; then
+            RAW_TAG="${{ github.ref_name }}"
+            CLEAN_VER="${RAW_TAG#v}"
+            if [[ "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              BUILD_NAME="${BASH_REMATCH[0]}"
+              BUILD_ARGS="--build-name=${BUILD_NAME} --build-number=${{ github.run_number }}"
+            fi
+          fi
+          echo "BUILD_ARGS=${BUILD_ARGS}" >> "$GITHUB_ENV"
+
+      - name: Configure Optional Android Release Keystore
+        shell: bash
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          if [ -n "${ANDROID_KEYSTORE_BASE64:-}" ] && \
+             [ -n "${ANDROID_KEYSTORE_PASSWORD:-}" ] && \
+             [ -n "${ANDROID_KEY_ALIAS:-}" ] && \
+             [ -n "${ANDROID_KEY_PASSWORD:-}" ]; then
+            KEYSTORE_FILE="${GITHUB_WORKSPACE}/android/app/release-keystore.jks"
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KEYSTORE_FILE"
+            echo "ANDROID_KEYSTORE_PATH=${KEYSTORE_FILE}" >> "$GITHUB_ENV"
+            echo "Configured release signing keystore."
+          else
+            echo "No release keystore secrets configured; using debug signing."
+          fi
+
+      - name: Build Split APKs
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter pub get
+          flutter build apk --release --split-per-abi ${BUILD_ARGS}
+          mkdir -p dist
+          cp build/app/outputs/flutter-apk/qingzhou-deck-*-release.apk dist/
+
+      - name: Build Universal APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release ${BUILD_ARGS}
+          cp build/app/outputs/flutter-apk/app-release.apk dist/qingzhou-deck-android-universal.apk
+
+      - name: Upload Android Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingzhou-deck-android
+          path: dist/*.apk
+
+  build-windows:
+    name: Build Windows Installer Zip
+    needs: test
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Resolve Build Version
+        shell: bash
+        run: |
+          BUILD_ARGS=""
+          if [ "${{ github.event_name }}" = "release" ]; then
+            RAW_TAG="${{ github.ref_name }}"
+            CLEAN_VER="${RAW_TAG#v}"
+            if [[ "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              BUILD_NAME="${BASH_REMATCH[0]}"
+              BUILD_ARGS="--build-name=${BUILD_NAME} --build-number=${{ github.run_number }}"
+            fi
+          fi
+          echo "BUILD_ARGS=${BUILD_ARGS}" >> "$GITHUB_ENV"
+
+      - name: Build Windows Release
+        shell: bash
+        run: |
+          flutter config --enable-windows-desktop
+          flutter pub get
+          flutter build windows --release ${BUILD_ARGS}
+
+      - name: Package Windows Zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force -Path dist | Out-Null
+          Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist/qingzhou-deck-windows-x64.zip" -Force
+
+      - name: Upload Windows Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingzhou-deck-windows
+          path: dist/qingzhou-deck-windows-x64.zip
+
+  build-macos:
+    name: Build macOS DMG
+    needs: test
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Resolve Build Version
+        shell: bash
+        run: |
+          BUILD_ARGS=""
+          if [ "${{ github.event_name }}" = "release" ]; then
+            RAW_TAG="${{ github.ref_name }}"
+            CLEAN_VER="${RAW_TAG#v}"
+            if [[ "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              BUILD_NAME="${BASH_REMATCH[0]}"
+              BUILD_ARGS="--build-name=${BUILD_NAME} --build-number=${{ github.run_number }}"
+            fi
+          fi
+          echo "BUILD_ARGS=${BUILD_ARGS}" >> "$GITHUB_ENV"
+
+      - name: Build macOS Release
+        run: |
+          flutter config --enable-macos-desktop
+          flutter pub get
+          flutter build macos --release ${BUILD_ARGS}
+
+      - name: Package macOS DMG
+        run: |
+          mkdir -p dist dmg_stage
+          APP_BUNDLE=$(find build/macos/Build/Products/Release -maxdepth 1 -name "*.app" | head -n 1)
+          if [ -z "$APP_BUNDLE" ]; then
+            echo "No .app bundle found in build/macos/Build/Products/Release"
+            exit 1
+          fi
+          cp -R "$APP_BUNDLE" dmg_stage/"Qingzhou Deck.app"
+          ln -s /Applications dmg_stage/Applications
+          hdiutil create -volname "Qingzhou Deck" -srcfolder dmg_stage -ov -format UDZO dist/qingzhou-deck-macos.dmg
+
+      - name: Upload macOS Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingzhou-deck-macos
+          path: dist/qingzhou-deck-macos.dmg
+
+  build-linux:
+    name: Build Linux Bundle
+    needs: test
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Install Linux Build Dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y \
+            clang \
+            cmake \
+            ninja-build \
+            pkg-config \
+            libgtk-3-dev \
+            liblzma-dev \
+            libmpv-dev \
+            mpv \
+            libepoxy-dev
+
+      - name: Setup Flutter
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+          cache: true
+
+      - name: Resolve Build Version
+        shell: bash
+        run: |
+          BUILD_ARGS=""
+          if [ "${{ github.event_name }}" = "release" ]; then
+            RAW_TAG="${{ github.ref_name }}"
+            CLEAN_VER="${RAW_TAG#v}"
+            if [[ "$CLEAN_VER" =~ ^[0-9]+\.[0-9]+\.[0-9]+ ]]; then
+              BUILD_NAME="${BASH_REMATCH[0]}"
+              BUILD_ARGS="--build-name=${BUILD_NAME} --build-number=${{ github.run_number }}"
+            fi
+          fi
+          echo "BUILD_ARGS=${BUILD_ARGS}" >> "$GITHUB_ENV"
+
+      - name: Build Linux Release
+        run: |
+          flutter config --enable-linux-desktop
+          flutter pub get
+          flutter build linux --release ${BUILD_ARGS}
+
+      - name: Package Linux Tarball
+        run: |
+          mkdir -p dist linux_stage
+          cp -a build/linux/x64/release/bundle linux_stage/qingzhou-deck
+          tar -C linux_stage -czf dist/qingzhou-deck-linux-x64.tar.gz qingzhou-deck
+
+      - name: Upload Linux Artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: qingzhou-deck-linux
+          path: dist/qingzhou-deck-linux-x64.tar.gz
+
+  release:
+    name: Publish Release Assets
+    needs:
+      - build-android
+      - build-windows
+      - build-macos
+      - build-linux
+    if: github.event_name == 'release'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Download All Build Artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+
+      - name: Generate SHA256 Checksums
+        working-directory: dist
+        run: sha256sum * > SHA256SUMS.txt
+
+      - name: Upload Assets to GitHub Release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.ref_name }}
+          files: dist/*

@@ -31,6 +31,10 @@ void main() {
         'http://192.168.1.20:8090/api/v1/subtitles/103?token=tok123',
       );
       expect(
+        api.subtitleUrl(103, 'tok123', filename: 'movie.chs.ass'),
+        'http://192.168.1.20:8090/api/v1/subtitles/103/movie.chs.ass?token=tok123',
+      );
+      expect(
         api.resolveUrl('/api/v1/stream/11/bdmv/BDMV/STREAM/00001.m2ts?token=abc'),
         'http://192.168.1.20:8090/api/v1/stream/11/bdmv/BDMV/STREAM/00001.m2ts?token=abc',
       );

@@ -26,3 +26,19 @@ flutter run -d chrome
 # 编译 Android 分架构 APK（手机推荐 arm64-v8a）
 flutter build apk --release --split-per-abi
 ```
+
+## CI/CD 自动构建与发布
+
+仓库已配置 [GitHub Actions 工作流](.github/workflows/build.yml)：
+
+- **触发时机**：推送或 PR 到 `main` / `dev` 分支时自动运行代码检查、测试与多平台构建；在 GitHub 发布 `Release`（或手动触发 `workflow_dispatch`）时自动打包全平台产物。
+- **自动产出安装包**（发布 Release 时自动附带 `SHA256SUMS.txt` 并上传至 Release 附件）：
+  - Android：`qingzhou-deck-arm64-v8a-release.apk`、`qingzhou-deck-armeabi-v7a-release.apk`、`qingzhou-deck-x86_64-release.apk`、`qingzhou-deck-android-universal.apk`
+  - Windows：`qingzhou-deck-windows-x64.zip`
+  - macOS：`qingzhou-deck-macos.dmg`
+  - Linux：`qingzhou-deck-linux-x64.tar.gz`
+- **Android 正式签名（可选）**：未配置 Secrets 时自动使用 debug 签名以便开箱即用；如需使用正式签名，可在仓库 `Settings -> Secrets and variables -> Actions` 中配置：
+  - `ANDROID_KEYSTORE_BASE64`（`.jks` 文件的 Base64 编码）
+  - `ANDROID_KEYSTORE_PASSWORD`
+  - `ANDROID_KEY_ALIAS`
+  - `ANDROID_KEY_PASSWORD`
