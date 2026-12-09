@@ -184,6 +184,7 @@ jobs:
     name: Build macOS DMG
     needs: test
     runs-on: macos-latest
+    timeout-minutes: 45
     steps:
       - name: Checkout
         uses: actions/checkout@v6
@@ -301,9 +302,19 @@ jobs:
       - build-windows
       - build-macos
       - build-linux
-    if: github.event_name == 'release'
+    if: >-
+      !cancelled() &&
+      github.event_name == 'release' &&
+      needs.build-android.result == 'success' &&
+      needs.build-windows.result == 'success' &&
+      needs.build-linux.result == 'success'
     runs-on: ubuntu-latest
     steps:
+      - name: Warn If macOS Build Missing
+        if: needs.build-macos.result != 'success'
+        run: |
+          echo "::warning::build-macos ended with '${{ needs.build-macos.result }}'. Publishing available assets; re-run failed jobs later to attach macOS DMG."
+
       - name: Download All Build Artifacts
         uses: actions/download-artifact@v8
         with:
