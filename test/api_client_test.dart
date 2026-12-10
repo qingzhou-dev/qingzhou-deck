@@ -446,5 +446,79 @@ void main() {
       expect(isoSource.isIso, isTrue);
       expect(isoSource.isDiscImage, isTrue);
     });
+
+    test('parses admin downloads overview and PT RSS feeds', () async {
+      final client = MockClient((req) async {
+        if (req.url.path == '/api/v1/admin/downloads/overview') {
+          return _jsonResponse({
+            'qb_configured': true,
+            'qb_error': '',
+            'torrents': [
+              {
+                'hash': 'abc123',
+                'name': 'Movie.2026.2160p',
+                'size': 2147483648,
+                'progress': 0.75,
+                'dlspeed': 1048576,
+                'upspeed': 0,
+                'eta': 1024,
+                'state': 'downloading',
+                'category': 'movies',
+                'tags': 'qingzhou',
+                'save_path': '/downloads/movies',
+                'job_id': 9,
+                'library_id': 2,
+                'job_status': 'downloading',
+              }
+            ],
+            'jobs': [
+              {
+                'id': 9,
+                'feed_id': 1,
+                'library_id': 2,
+                'title': 'Movie.2026.2160p',
+                'torrent_hash': 'abc123',
+                'total_size': 2147483648,
+                'progress': 0.75,
+                'status': 'downloading',
+              }
+            ],
+            'total_jobs': 1,
+          });
+        }
+        if (req.url.path == '/api/v1/admin/rss/feeds') {
+          return _jsonResponse([
+            {
+              'id': 1,
+              'name': 'PT Bookmarks',
+              'enabled': true,
+              'library_id': 2,
+              'qb_category': 'movies',
+              'qb_tags': 'qingzhou',
+              'poll_interval_min': 5,
+              'last_error': '',
+            }
+          ]);
+        }
+        return _jsonResponse({}, 404);
+      });
+
+      final api = DockApiClient(
+        baseUrl: 'http://localhost:8090',
+        accessToken: 'jwt',
+        httpClient: client,
+      );
+      final ov = await api.getDownloadsOverview();
+      expect(ov.qbConfigured, isTrue);
+      expect(ov.torrents, hasLength(1));
+      expect(ov.torrents.first.progress, 0.75);
+      expect(ov.torrents.first.jobId, 9);
+      expect(ov.jobs.first.status, 'downloading');
+
+      final feeds = await api.listRssFeeds();
+      expect(feeds, hasLength(1));
+      expect(feeds.first.name, 'PT Bookmarks');
+      expect(feeds.first.libraryId, 2);
+    });
   });
 }

@@ -976,6 +976,193 @@ class PlaybackToken {
   }
 }
 
+class RssFeed {
+  final int id;
+  final String name;
+  final bool enabled;
+  final int? libraryId;
+  final String qbCategory;
+  final String qbTags;
+  final int pollIntervalMin;
+  final DateTime? lastPolledAt;
+  final String lastError;
+
+  const RssFeed({
+    required this.id,
+    required this.name,
+    required this.enabled,
+    this.libraryId,
+    required this.qbCategory,
+    required this.qbTags,
+    required this.pollIntervalMin,
+    this.lastPolledAt,
+    required this.lastError,
+  });
+
+  factory RssFeed.fromJson(Map<String, dynamic> json) {
+    return RssFeed(
+      id: _asInt(json['id']),
+      name: _asString(json['name']),
+      enabled: _asBool(json['enabled']),
+      libraryId: _asNullableInt(json['library_id']),
+      qbCategory: _asString(json['qb_category']),
+      qbTags: _asString(json['qb_tags']),
+      pollIntervalMin: _asInt(json['poll_interval_min'], 5),
+      lastPolledAt: _asDateTime(json['last_polled_at']),
+      lastError: _asString(json['last_error']),
+    );
+  }
+}
+
+class DownloadJob {
+  final int id;
+  final int? feedId;
+  final int? libraryId;
+  final String title;
+  final String torrentHash;
+  final String qbCategory;
+  final int totalSize;
+  final double progress;
+  final int dlSpeed;
+  final int upSpeed;
+  final int etaSec;
+  final String qbState;
+  final String status;
+  final String errorMessage;
+  final int? scanTaskId;
+  final DateTime? createdAt;
+
+  const DownloadJob({
+    required this.id,
+    this.feedId,
+    this.libraryId,
+    required this.title,
+    required this.torrentHash,
+    required this.qbCategory,
+    required this.totalSize,
+    required this.progress,
+    required this.dlSpeed,
+    required this.upSpeed,
+    required this.etaSec,
+    required this.qbState,
+    required this.status,
+    required this.errorMessage,
+    this.scanTaskId,
+    this.createdAt,
+  });
+
+  factory DownloadJob.fromJson(Map<String, dynamic> json) {
+    return DownloadJob(
+      id: _asInt(json['id']),
+      feedId: _asNullableInt(json['feed_id']),
+      libraryId: _asNullableInt(json['library_id']),
+      title: _asString(json['title']),
+      torrentHash: _asString(json['torrent_hash']),
+      qbCategory: _asString(json['qb_category']),
+      totalSize: _asInt(json['total_size']),
+      progress: _asDouble(json['progress']),
+      dlSpeed: _asInt(json['dl_speed']),
+      upSpeed: _asInt(json['up_speed']),
+      etaSec: _asInt(json['eta_sec']),
+      qbState: _asString(json['qb_state']),
+      status: _asString(json['status']),
+      errorMessage: _asString(json['error_message']),
+      scanTaskId: _asNullableInt(json['scan_task_id']),
+      createdAt: _asDateTime(json['created_at']),
+    );
+  }
+}
+
+class LiveTorrent {
+  final String hash;
+  final String name;
+  final int size;
+  final double progress;
+  final int dlSpeed;
+  final int upSpeed;
+  final int eta;
+  final String state;
+  final String category;
+  final String tags;
+  final String savePath;
+  final int? jobId;
+  final int? libraryId;
+  final String jobStatus;
+  final int? scanTaskId;
+
+  const LiveTorrent({
+    required this.hash,
+    required this.name,
+    required this.size,
+    required this.progress,
+    required this.dlSpeed,
+    required this.upSpeed,
+    required this.eta,
+    required this.state,
+    required this.category,
+    required this.tags,
+    required this.savePath,
+    this.jobId,
+    this.libraryId,
+    required this.jobStatus,
+    this.scanTaskId,
+  });
+
+  bool get isPaused =>
+      state == 'pausedDL' ||
+      state == 'stoppedDL' ||
+      state == 'pausedUP' ||
+      state == 'stoppedUP';
+
+  bool get isCompleted => progress >= 0.9999;
+
+  factory LiveTorrent.fromJson(Map<String, dynamic> json) {
+    return LiveTorrent(
+      hash: _asString(json['hash']),
+      name: _asString(json['name']),
+      size: _asInt(json['size']),
+      progress: _asDouble(json['progress']),
+      dlSpeed: _asInt(json['dlspeed']),
+      upSpeed: _asInt(json['upspeed']),
+      eta: _asInt(json['eta']),
+      state: _asString(json['state']),
+      category: _asString(json['category']),
+      tags: _asString(json['tags']),
+      savePath: _asString(json['save_path']),
+      jobId: _asNullableInt(json['job_id']),
+      libraryId: _asNullableInt(json['library_id']),
+      jobStatus: _asString(json['job_status']),
+      scanTaskId: _asNullableInt(json['scan_task_id']),
+    );
+  }
+}
+
+class DownloadsOverview {
+  final bool qbConfigured;
+  final String qbError;
+  final List<LiveTorrent> torrents;
+  final List<DownloadJob> jobs;
+  final int totalJobs;
+
+  const DownloadsOverview({
+    required this.qbConfigured,
+    required this.qbError,
+    required this.torrents,
+    required this.jobs,
+    required this.totalJobs,
+  });
+
+  factory DownloadsOverview.fromJson(Map<String, dynamic> json) {
+    return DownloadsOverview(
+      qbConfigured: _asBool(json['qb_configured']),
+      qbError: _asString(json['qb_error']),
+      torrents: _parseList(json['torrents'], LiveTorrent.fromJson),
+      jobs: _parseList(json['jobs'], DownloadJob.fromJson),
+      totalJobs: _asInt(json['total_jobs']),
+    );
+  }
+}
+
 String formatDurationSec(int seconds) {
   if (seconds <= 0) return '00:00';
   final d = Duration(seconds: seconds);

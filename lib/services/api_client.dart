@@ -470,4 +470,92 @@ class DockApiClient {
     }
     return favorite;
   }
+
+  // --- Admin Downloads & PT RSS ---
+
+  Future<DownloadsOverview> getDownloadsOverview({
+    String? status,
+    int limit = 60,
+  }) async {
+    final res = await _request(
+      'GET',
+      '/api/v1/admin/downloads/overview',
+      query: {
+        if (status != null && status.isNotEmpty) 'status': status,
+        'limit': '$limit',
+      },
+    );
+    return DownloadsOverview.fromJson(
+      (res as Map<String, dynamic>?) ?? const {},
+    );
+  }
+
+  Future<DownloadsOverview> syncDownloads() async {
+    final res = await _request('POST', '/api/v1/admin/downloads/sync');
+    return DownloadsOverview.fromJson(
+      (res as Map<String, dynamic>?) ?? const {},
+    );
+  }
+
+  Future<List<RssFeed>> listRssFeeds() async {
+    final res = await _request('GET', '/api/v1/admin/rss/feeds');
+    if (res is! List) return const [];
+    return res
+        .whereType<Map<String, dynamic>>()
+        .map(RssFeed.fromJson)
+        .toList();
+  }
+
+  Future<Map<String, dynamic>> pollRssFeed(int feedId) async {
+    final res = await _request(
+      'POST',
+      '/api/v1/admin/rss/feeds/$feedId/poll',
+      timeout: const Duration(seconds: 45),
+    );
+    return (res as Map<String, dynamic>?) ?? const {};
+  }
+
+  Future<DownloadJob> addManualDownload({
+    required String url,
+    String title = '',
+    int? libraryId,
+    String category = '',
+    String savePath = '',
+    String tags = 'qingzhou',
+  }) async {
+    final res = await _request(
+      'POST',
+      '/api/v1/admin/downloads/add',
+      body: {
+        'url': url,
+        'title': title,
+        if (libraryId != null && libraryId > 0) 'library_id': libraryId,
+        'category': category,
+        'save_path': savePath,
+        'tags': tags,
+      },
+      timeout: const Duration(seconds: 30),
+    );
+    return DownloadJob.fromJson((res as Map<String, dynamic>?) ?? const {});
+  }
+
+  Future<void> pauseTorrents(List<String> hashes) async {
+    await _request(
+      'POST',
+      '/api/v1/admin/downloads/torrents/pause',
+      body: {'hashes': hashes},
+    );
+  }
+
+  Future<void> resumeTorrents(List<String> hashes) async {
+    await _request(
+      'POST',
+      '/api/v1/admin/downloads/torrents/resume',
+      body: {'hashes': hashes},
+    );
+  }
+
+  Future<void> scanDownloadJob(int jobId) async {
+    await _request('POST', '/api/v1/admin/downloads/jobs/$jobId/scan');
+  }
 }

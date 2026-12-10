@@ -4,6 +4,7 @@ import '../state/session_controller.dart';
 import '../theme/app_theme.dart';
 import '../widgets/brand_logo.dart';
 import 'collections_screen.dart';
+import 'downloads_screen.dart';
 import 'home_screen.dart';
 import 'library_screen.dart';
 import 'persons_screen.dart';
@@ -38,6 +39,14 @@ class _AppShellState extends State<AppShell> {
     });
   }
 
+  void _openDownloadsScreen() {
+    Navigator.of(context).push(
+      MaterialPageRoute<void>(
+        builder: (_) => DownloadsScreen(session: widget.session),
+      ),
+    );
+  }
+
   void _showAccountDialog() {
     final user = widget.session.user;
     showDialog<void>(
@@ -70,6 +79,15 @@ class _AppShellState extends State<AppShell> {
           ],
         ),
         actions: [
+          if (widget.session.isAdmin)
+            TextButton.icon(
+              onPressed: () {
+                Navigator.of(ctx).pop();
+                _openDownloadsScreen();
+              },
+              icon: const Icon(Icons.download_for_offline_outlined),
+              label: const Text('PT RSS 与下载'),
+            ),
           TextButton(
             onPressed: () async {
               Navigator.of(ctx).pop();
@@ -145,6 +163,12 @@ class _AppShellState extends State<AppShell> {
           : AppBar(
               title: Text(navItems[_tabIndex].label),
               actions: [
+                if (widget.session.isAdmin)
+                  IconButton(
+                    tooltip: 'PT RSS 与下载',
+                    onPressed: _openDownloadsScreen,
+                    icon: const Icon(Icons.download_for_offline_outlined),
+                  ),
                 IconButton(
                   tooltip: '搜索',
                   onPressed: () => setState(() => _tabIndex = 4),
@@ -210,6 +234,17 @@ class _AppShellState extends State<AppShell> {
                         ],
                       ),
                     ),
+                    if (widget.session.isAdmin) ...[
+                      IconButton(
+                        tooltip: 'PT RSS 与下载',
+                        onPressed: _openDownloadsScreen,
+                        icon: const Icon(
+                          Icons.download_for_offline_outlined,
+                          color: AppColors.textSecondary,
+                        ),
+                      ),
+                      const SizedBox(height: 4),
+                    ],
                     IconButton(
                       tooltip: '账号与服务器',
                       onPressed: _showAccountDialog,
