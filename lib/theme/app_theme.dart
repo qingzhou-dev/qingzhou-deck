@@ -1,30 +1,30 @@
 import 'package:material_ui/material_ui.dart';
 
 class AppColors {
-  static const bg = Color(0xFF0B0E14);
-  static const surface = Color(0xFF131823);
-  static const surfaceElevated = Color(0xFF1B2232);
-  static const surfaceHighlight = Color(0xFF232C40);
-  static const border = Color(0x16FFFFFF);
-  static const borderStrong = Color(0x2AFFFFFF);
+  static const bg = Color(0xFF000000);
+  static const surface = Color(0xFF141416);
+  static const surfaceElevated = Color(0xFF1C1C1E);
+  static const surfaceHighlight = Color(0xFF2C2C2E);
+  static const border = Color(0x18FFFFFF);
+  static const borderStrong = Color(0x2BFFFFFF);
 
-  static const primary = Color(0xFF4F9CF9);
-  static const primaryHover = Color(0xFF6FB0FF);
-  static const accentGold = Color(0xFFF5B749);
-  static const success = Color(0xFF34D399);
-  static const danger = Color(0xFFF87171);
+  static const primary = Color(0xFF0A84FF);
+  static const primaryHover = Color(0xFF409CFF);
+  static const accentGold = Color(0xFFFF9F0A);
+  static const success = Color(0xFF30D158);
+  static const danger = Color(0xFFFF453A);
 
-  static const textPrimary = Color(0xFFF4F6FB);
-  static const textSecondary = Color(0xFF9CA7BC);
-  static const textMuted = Color(0xFF68748B);
+  static const textPrimary = Color(0xFFF5F5F7);
+  static const textSecondary = Color(0xFFA1A1A6);
+  static const textMuted = Color(0xFF6E6E73);
 }
 
 ThemeData buildAppTheme() {
   const colorScheme = ColorScheme.dark(
     primary: AppColors.primary,
-    onPrimary: Color(0xFF071324),
+    onPrimary: Colors.white,
     secondary: AppColors.accentGold,
-    onSecondary: Color(0xFF1D1402),
+    onSecondary: Colors.black,
     surface: AppColors.surface,
     onSurface: AppColors.textPrimary,
     error: AppColors.danger,
@@ -67,7 +67,7 @@ ThemeData buildAppTheme() {
     elevatedButtonTheme: ElevatedButtonThemeData(
       style: ElevatedButton.styleFrom(
         backgroundColor: AppColors.primary,
-        foregroundColor: const Color(0xFF061325),
+        foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 14),
         textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 15),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -76,7 +76,7 @@ ThemeData buildAppTheme() {
     filledButtonTheme: FilledButtonThemeData(
       style: FilledButton.styleFrom(
         backgroundColor: AppColors.primary,
-        foregroundColor: const Color(0xFF061325),
+        foregroundColor: Colors.white,
         padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 13),
         textStyle: const TextStyle(fontWeight: FontWeight.w600, fontSize: 14),
         shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
@@ -92,7 +92,7 @@ ThemeData buildAppTheme() {
     ),
     chipTheme: ChipThemeData(
       backgroundColor: AppColors.surfaceElevated,
-      selectedColor: AppColors.primary.withValues(alpha: 0.22),
+      selectedColor: Colors.white.withValues(alpha: 0.16),
       labelStyle: const TextStyle(color: AppColors.textSecondary, fontSize: 13),
       side: const BorderSide(color: AppColors.border),
       shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(10)),
@@ -104,10 +104,10 @@ ThemeData buildAppTheme() {
       behavior: SnackBarBehavior.floating,
     ),
     dialogTheme: DialogThemeData(
-      backgroundColor: AppColors.surface,
+      backgroundColor: AppColors.surfaceElevated,
       shape: RoundedRectangleBorder(
-        borderRadius: BorderRadius.circular(16),
-        side: const BorderSide(color: AppColors.border),
+        borderRadius: BorderRadius.circular(18),
+        side: const BorderSide(color: AppColors.borderStrong),
       ),
     ),
   );

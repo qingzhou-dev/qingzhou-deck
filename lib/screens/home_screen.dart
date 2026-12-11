@@ -373,16 +373,16 @@ class _HeroBanner extends StatelessWidget {
                             vertical: 4,
                           ),
                           decoration: BoxDecoration(
-                            color: AppColors.primary.withValues(alpha: 0.2),
+                            color: Colors.white.withValues(alpha: 0.14),
                             borderRadius: BorderRadius.circular(999),
                             border: Border.all(
-                              color: AppColors.primary.withValues(alpha: 0.5),
+                              color: Colors.white.withValues(alpha: 0.22),
                             ),
                           ),
                           child: Text(
                             heroHome != null ? '正在追看' : '最近精选',
                             style: const TextStyle(
-                              color: AppColors.primary,
+                              color: AppColors.textPrimary,
                               fontSize: 12,
                               fontWeight: FontWeight.w600,
                             ),
@@ -494,6 +494,14 @@ class _HeroBanner extends StatelessWidget {
                       children: [
                         FilledButton.icon(
                           onPressed: onPlay,
+                          style: FilledButton.styleFrom(
+                            backgroundColor: AppColors.textPrimary,
+                            foregroundColor: Colors.black,
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 22,
+                              vertical: 14,
+                            ),
+                          ),
                           icon: const Icon(Icons.play_arrow_rounded),
                           label: Text(
                             (heroUD != null &&
@@ -505,6 +513,12 @@ class _HeroBanner extends StatelessWidget {
                         ),
                         OutlinedButton.icon(
                           onPressed: onDetails,
+                          style: OutlinedButton.styleFrom(
+                            backgroundColor: Colors.white.withValues(alpha: 0.1),
+                            side: BorderSide(
+                              color: Colors.white.withValues(alpha: 0.22),
+                            ),
+                          ),
                           icon: const Icon(Icons.info_outline_rounded, size: 18),
                           label: const Text('查看详情'),
                         ),
@@ -538,21 +552,13 @@ class _SectionHeader extends StatelessWidget {
       padding: const EdgeInsets.fromLTRB(20, 22, 20, 12),
       child: Row(
         children: [
-          Container(
-            width: 4,
-            height: 18,
-            decoration: BoxDecoration(
-              color: AppColors.primary,
-              borderRadius: BorderRadius.circular(99),
-            ),
-          ),
-          const SizedBox(width: 9),
           Text(
             title,
             style: const TextStyle(
               color: AppColors.textPrimary,
-              fontSize: 19,
+              fontSize: 20,
               fontWeight: FontWeight.w700,
+              letterSpacing: -0.3,
             ),
           ),
           const Spacer(),
@@ -609,15 +615,15 @@ class _LibraryChipCard extends StatelessWidget {
             end: Alignment.bottomRight,
             colors: [
               AppColors.surfaceElevated,
-              AppColors.surfaceHighlight.withValues(alpha: 0.78),
+              AppColors.surface,
             ],
           ),
-          borderRadius: BorderRadius.circular(14),
-          border: Border.all(color: AppColors.borderStrong.withValues(alpha: 0.65)),
+          borderRadius: BorderRadius.circular(16),
+          border: Border.all(color: AppColors.border),
           boxShadow: [
             BoxShadow(
-              color: Colors.black.withValues(alpha: 0.22),
-              blurRadius: 10,
+              color: Colors.black.withValues(alpha: 0.35),
+              blurRadius: 12,
               offset: const Offset(0, 4),
             ),
           ],
@@ -627,10 +633,11 @@ class _LibraryChipCard extends StatelessWidget {
             Container(
               padding: const EdgeInsets.all(10),
               decoration: BoxDecoration(
-                color: AppColors.primary.withValues(alpha: 0.14),
+                color: Colors.white.withValues(alpha: 0.08),
                 borderRadius: BorderRadius.circular(10),
+                border: Border.all(color: AppColors.border),
               ),
-              child: Icon(icon, color: AppColors.primary, size: 22),
+              child: Icon(icon, color: AppColors.textPrimary, size: 22),
             ),
             const SizedBox(width: 12),
             Expanded(

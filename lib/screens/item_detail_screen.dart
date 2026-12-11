@@ -1070,7 +1070,7 @@ class _ItemDetailScreenState extends State<ItemDetailScreen> {
                                 child: const Icon(
                                   Icons.check_rounded,
                                   size: 12,
-                                  color: Color(0xFF052016),
+                                  color: Colors.black,
                                 ),
                               ),
                             ),

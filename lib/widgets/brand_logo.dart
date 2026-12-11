@@ -19,14 +19,14 @@ class BrandLogo extends StatelessWidget {
       decoration: BoxDecoration(
         borderRadius: BorderRadius.circular(borderRadius),
         border: Border.all(
-          color: const Color(0x4038BDF8),
+          color: const Color(0x2EFFFFFF),
           width: 1,
         ),
         boxShadow: const [
           BoxShadow(
-            color: Color(0x400EA5E9),
-            blurRadius: 12,
-            offset: Offset(0, 4),
+            color: Color(0x66000000),
+            blurRadius: 14,
+            offset: Offset(0, 6),
           ),
         ],
       ),

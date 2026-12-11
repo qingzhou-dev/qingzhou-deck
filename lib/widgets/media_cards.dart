@@ -78,16 +78,16 @@ class _MediaPosterCardState extends State<MediaPosterCard> {
                   borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: _hovered
-                        ? AppColors.primary.withValues(alpha: 0.9)
+                        ? Colors.white.withValues(alpha: 0.85)
                         : AppColors.border,
                     width: _hovered ? 1.5 : 1,
                   ),
                   boxShadow: [
                     BoxShadow(
                       color: _hovered
-                          ? AppColors.primary.withValues(alpha: 0.18)
-                          : Colors.black.withValues(alpha: 0.32),
-                      blurRadius: _hovered ? 20 : 12,
+                          ? Colors.white.withValues(alpha: 0.12)
+                          : Colors.black.withValues(alpha: 0.45),
+                      blurRadius: _hovered ? 22 : 12,
                       offset: const Offset(0, 6),
                     ),
                   ],
@@ -136,12 +136,12 @@ class _MediaPosterCardState extends State<MediaPosterCard> {
                           child: Container(
                             padding: const EdgeInsets.all(10),
                             decoration: BoxDecoration(
-                              color: AppColors.primary.withValues(alpha: 0.92),
+                              color: AppColors.textPrimary.withValues(alpha: 0.94),
                               shape: BoxShape.circle,
                             ),
                             child: const Icon(
                               Icons.play_arrow_rounded,
-                              color: Color(0xFF061325),
+                              color: Colors.black,
                               size: 26,
                             ),
                           ),
@@ -166,11 +166,11 @@ class _MediaPosterCardState extends State<MediaPosterCard> {
                               color: AppColors.success,
                               shape: BoxShape.circle,
                             ),
-                            child: const Icon(
-                              Icons.check_rounded,
-                              size: 14,
-                              color: Color(0xFF052016),
-                            ),
+                              child: const Icon(
+                                Icons.check_rounded,
+                                size: 14,
+                                color: Colors.black,
+                              ),
                           ),
                         )
                       else if (ud?.isFavorite == true)
@@ -346,7 +346,7 @@ class _HomeBackdropCardState extends State<HomeBackdropCard> {
                               padding: const EdgeInsets.all(11),
                               decoration: BoxDecoration(
                                 color: _hovered
-                                    ? AppColors.primary
+                                    ? AppColors.textPrimary
                                     : Colors.black.withValues(alpha: 0.62),
                                 shape: BoxShape.circle,
                                 border: Border.all(
@@ -356,7 +356,7 @@ class _HomeBackdropCardState extends State<HomeBackdropCard> {
                               child: Icon(
                                 Icons.play_arrow_rounded,
                                 color: _hovered
-                                    ? const Color(0xFF061325)
+                                    ? Colors.black
                                     : Colors.white,
                                 size: 26,
                               ),

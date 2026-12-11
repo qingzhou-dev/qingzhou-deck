@@ -211,11 +211,11 @@ class _AppShellState extends State<AppShell> {
                         selectedIndex: _tabIndex,
                         labelType: NavigationRailLabelType.all,
                         indicatorColor:
-                            AppColors.primary.withValues(alpha: 0.18),
+                            Colors.white.withValues(alpha: 0.14),
                         selectedIconTheme:
-                            const IconThemeData(color: AppColors.primary),
+                            const IconThemeData(color: AppColors.textPrimary),
                         selectedLabelTextStyle: const TextStyle(
-                          color: AppColors.primary,
+                          color: AppColors.textPrimary,
                           fontSize: 11,
                           fontWeight: FontWeight.w600,
                         ),
@@ -280,7 +280,7 @@ class _AppShellState extends State<AppShell> {
           ? null
           : NavigationBar(
               backgroundColor: AppColors.surface,
-              indicatorColor: AppColors.primary.withValues(alpha: 0.2),
+              indicatorColor: Colors.white.withValues(alpha: 0.14),
               selectedIndex: _tabIndex,
               onDestinationSelected: (idx) {
                 setState(() => _tabIndex = idx);
@@ -292,7 +292,7 @@ class _AppShellState extends State<AppShell> {
                 for (final item in navItems)
                   NavigationDestination(
                     icon: Icon(item.icon),
-                    selectedIcon: Icon(item.activeIcon, color: AppColors.primary),
+                    selectedIcon: Icon(item.activeIcon, color: AppColors.textPrimary),
                     label: item.label,
                   ),
               ],

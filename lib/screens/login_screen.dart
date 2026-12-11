@@ -235,7 +235,7 @@ class _LoginScreenState extends State<LoginScreen> {
             center: Alignment(-0.4, -0.6),
             radius: 1.35,
             colors: [
-              Color(0xFF16233B),
+              Color(0xFF1C1C1E),
               AppColors.bg,
             ],
           ),
@@ -459,7 +459,7 @@ class _LoginScreenState extends State<LoginScreen> {
                                 height: 20,
                                 child: CircularProgressIndicator(
                                   strokeWidth: 2.2,
-                                  color: Color(0xFF061325),
+                                  color: Colors.white,
                                 ),
                               )
                             : Text(isSetup ? '创建管理员并登录' : '登录影院'),
