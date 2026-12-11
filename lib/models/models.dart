@@ -736,7 +736,8 @@ class UserMediaData {
     return 0.0;
   }
 
-  bool get hasPartialProgress => !isWatched && progressRatio > 0;
+  bool get hasPartialProgress =>
+      !isWatched && (progressRatio > 0 || positionSec > 0 || watchedEpisodes > 0);
 
   String get episodeProgressLabel =>
       totalEpisodes > 0 ? '$watchedEpisodes/$totalEpisodes 集' : '';

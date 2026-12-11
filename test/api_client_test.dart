@@ -524,6 +524,15 @@ void main() {
       });
       expect(seedingTorrent.isSeeding, isTrue);
 
+      final partialWithoutDuration = UserMediaData.fromJson({
+        'user_id': 1,
+        'media_item_id': 9,
+        'position_sec': 45,
+        'duration_sec': 0,
+        'is_watched': false,
+      });
+      expect(partialWithoutDuration.hasPartialProgress, isTrue);
+
       final feeds = await api.listRssFeeds();
       expect(feeds, hasLength(1));
       expect(feeds.first.name, 'PT Bookmarks');

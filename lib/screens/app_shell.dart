@@ -186,9 +186,16 @@ class _AppShellState extends State<AppShell> {
           if (isWide)
             Container(
               width: 84,
-              decoration: const BoxDecoration(
-                color: AppColors.surface,
-                border: Border(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    AppColors.surface,
+                    AppColors.bg.withValues(alpha: 0.96),
+                  ],
+                ),
+                border: const Border(
                   right: BorderSide(color: AppColors.border),
                 ),
               ),

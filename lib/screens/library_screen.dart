@@ -157,7 +157,7 @@ class LibraryScreenState extends State<LibraryScreen> {
 
       final matchesWatchFilter = switch (_selectedWatchStatus) {
         'watched' => isWatched,
-        'unwatched' => !isWatched,
+        'unwatched' => !isWatched && !hasProgress,
         'in_progress' => !isWatched && hasProgress,
         _ => true,
       };
@@ -422,9 +422,9 @@ class LibraryScreenState extends State<LibraryScreen> {
             floating: true,
             snap: true,
             automaticallyImplyLeading: false,
-            backgroundColor: AppColors.bg.withValues(alpha: 0.94),
+            backgroundColor: AppColors.surface.withValues(alpha: 0.92),
             surfaceTintColor: Colors.transparent,
-            toolbarHeight: 52,
+            toolbarHeight: 58,
             titleSpacing: 0,
             title: _buildCompactFilterBar(libraries),
             bottom: const PreferredSize(
@@ -460,13 +460,13 @@ class LibraryScreenState extends State<LibraryScreen> {
             )
           else ...[
             SliverPadding(
-              padding: const EdgeInsets.fromLTRB(16, 14, 16, 28),
+              padding: const EdgeInsets.fromLTRB(20, 16, 20, 32),
               sliver: SliverGrid(
                 gridDelegate: const SliverGridDelegateWithMaxCrossAxisExtent(
-                  maxCrossAxisExtent: 185,
-                  mainAxisSpacing: 16,
-                  crossAxisSpacing: 14,
-                  childAspectRatio: 0.56,
+                  maxCrossAxisExtent: 192,
+                  mainAxisSpacing: 18,
+                  crossAxisSpacing: 16,
+                  childAspectRatio: 0.565,
                 ),
                 delegate: SliverChildBuilderDelegate(
                   (context, index) {
@@ -650,11 +650,54 @@ class LibraryScreenState extends State<LibraryScreen> {
             ),
           ),
           const SizedBox(width: 10),
-          Text(
-            '共 $_total 部',
-            style: const TextStyle(
-              color: AppColors.textSecondary,
-              fontSize: 12,
+          if (_selectedLibraryId != null ||
+              _selectedWatchStatus.isNotEmpty ||
+              _onlyFavorites ||
+              advCount > 0) ...[
+            InkWell(
+              onTap: _resetAllFilters,
+              borderRadius: BorderRadius.circular(10),
+              child: Container(
+                height: 34,
+                padding: const EdgeInsets.symmetric(horizontal: 10),
+                decoration: BoxDecoration(
+                  color: AppColors.surfaceHighlight,
+                  borderRadius: BorderRadius.circular(10),
+                  border: Border.all(color: AppColors.borderStrong),
+                ),
+                child: const Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(Icons.restart_alt_rounded,
+                        size: 15, color: AppColors.textSecondary),
+                    SizedBox(width: 4),
+                    Text(
+                      '重置',
+                      style: TextStyle(
+                        color: AppColors.textSecondary,
+                        fontSize: 12,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+            const SizedBox(width: 10),
+          ],
+          Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+            decoration: BoxDecoration(
+              color: AppColors.surfaceHighlight.withValues(alpha: 0.55),
+              borderRadius: BorderRadius.circular(999),
+            ),
+            child: Text(
+              '共 $_total 部',
+              style: const TextStyle(
+                color: AppColors.textSecondary,
+                fontSize: 12,
+                fontWeight: FontWeight.w500,
+              ),
             ),
           ),
         ],

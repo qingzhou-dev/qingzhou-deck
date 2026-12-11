@@ -49,6 +49,8 @@ class _MediaPosterCardState extends State<MediaPosterCard> {
             .round()
             .clamp(1, 99);
         progressBadge = '$pct%';
+      } else if (ud.positionSec > 0) {
+        progressBadge = '观看中';
       }
     }
 
@@ -73,32 +75,60 @@ class _MediaPosterCardState extends State<MediaPosterCard> {
               child: AnimatedContainer(
                 duration: const Duration(milliseconds: 160),
                 decoration: BoxDecoration(
-                  borderRadius: BorderRadius.circular(12),
+                  borderRadius: BorderRadius.circular(14),
                   border: Border.all(
                     color: _hovered
-                        ? AppColors.primary.withValues(alpha: 0.85)
+                        ? AppColors.primary.withValues(alpha: 0.9)
                         : AppColors.border,
                     width: _hovered ? 1.5 : 1,
                   ),
                   boxShadow: [
                     BoxShadow(
-                      color: Colors.black.withValues(alpha: _hovered ? 0.5 : 0.28),
-                      blurRadius: _hovered ? 18 : 10,
+                      color: _hovered
+                          ? AppColors.primary.withValues(alpha: 0.18)
+                          : Colors.black.withValues(alpha: 0.32),
+                      blurRadius: _hovered ? 20 : 12,
                       offset: const Offset(0, 6),
                     ),
                   ],
                 ),
                 child: ClipRRect(
-                  borderRadius: BorderRadius.circular(11),
+                  borderRadius: BorderRadius.circular(13),
                   child: Stack(
                     fit: StackFit.expand,
                     children: [
-                      DockImage(
-                        api: widget.api,
-                        imagePath: item.posterPath,
-                        size: 'thumb',
-                        placeholderTitle: item.title,
+                      AnimatedScale(
+                        scale: _hovered ? 1.03 : 1.0,
+                        duration: const Duration(milliseconds: 180),
+                        curve: Curves.easeOut,
+                        child: DockImage(
+                          api: widget.api,
+                          imagePath: item.posterPath,
+                          size: 'thumb',
+                          placeholderTitle: item.title,
+                        ),
                       ),
+                      if (progressBadge != null || effectiveProgress > 0)
+                        Positioned(
+                          left: 0,
+                          right: 0,
+                          bottom: 0,
+                          height: 64,
+                          child: IgnorePointer(
+                            child: DecoratedBox(
+                              decoration: BoxDecoration(
+                                gradient: LinearGradient(
+                                  begin: Alignment.topCenter,
+                                  end: Alignment.bottomCenter,
+                                  colors: [
+                                    Colors.transparent,
+                                    Colors.black.withValues(alpha: 0.78),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          ),
+                        ),
                       if (_hovered)
                         Container(
                           color: Colors.black.withValues(alpha: 0.25),
@@ -284,11 +314,16 @@ class _HomeBackdropCardState extends State<HomeBackdropCard> {
                     child: Stack(
                       fit: StackFit.expand,
                       children: [
-                        DockImage(
-                          api: widget.api,
-                          imagePath: hi.preferredBackdropPath,
-                          size: 'medium',
-                          placeholderTitle: hi.displayTitle,
+                        AnimatedScale(
+                          scale: _hovered ? 1.025 : 1.0,
+                          duration: const Duration(milliseconds: 180),
+                          curve: Curves.easeOut,
+                          child: DockImage(
+                            api: widget.api,
+                            imagePath: hi.preferredBackdropPath,
+                            size: 'medium',
+                            placeholderTitle: hi.displayTitle,
+                          ),
                         ),
                         Container(
                           decoration: BoxDecoration(
@@ -402,8 +437,9 @@ class _OverlayBadge extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 7, vertical: 3),
       decoration: BoxDecoration(
-        color: Colors.black.withValues(alpha: 0.72),
-        borderRadius: BorderRadius.circular(6),
+        color: Colors.black.withValues(alpha: 0.74),
+        borderRadius: BorderRadius.circular(8),
+        border: Border.all(color: Colors.white.withValues(alpha: 0.14)),
       ),
       child: Row(
         mainAxisSize: MainAxisSize.min,
