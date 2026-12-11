@@ -1116,6 +1116,19 @@ class LiveTorrent {
 
   bool get isCompleted => progress >= 0.9999;
 
+  bool get isSeeding {
+    const seedingStates = {
+      'uploading',
+      'stalledUP',
+      'queuedUP',
+      'pausedUP',
+      'stoppedUP',
+      'forcedUP',
+      'checkingUP',
+    };
+    return seedingStates.contains(state) && isCompleted;
+  }
+
   factory LiveTorrent.fromJson(Map<String, dynamic> json) {
     return LiveTorrent(
       hash: _asString(json['hash']),

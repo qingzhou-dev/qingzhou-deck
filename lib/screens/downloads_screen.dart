@@ -30,7 +30,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
   @override
   void initState() {
     super.initState();
-    _tabs = TabController(length: 2, vsync: this);
+    _tabs = TabController(length: 3, vsync: this);
     _load();
     _pollTimer = Timer.periodic(const Duration(seconds: 5), (_) {
       if (mounted) _load(silent: true);
@@ -298,7 +298,9 @@ class _DownloadsScreenState extends State<DownloadsScreen>
   @override
   Widget build(BuildContext context) {
     final ov = _overview;
-    final torrents = ov?.torrents ?? const <LiveTorrent>[];
+    final allTorrents = ov?.torrents ?? const <LiveTorrent>[];
+    final downloading = allTorrents.where((t) => !t.isSeeding).toList();
+    final seeding = allTorrents.where((t) => t.isSeeding).toList();
     final libMap = {for (final l in widget.session.libraries) l.id: l.name};
 
     return Scaffold(
@@ -325,8 +327,9 @@ class _DownloadsScreenState extends State<DownloadsScreen>
         bottom: TabBar(
           controller: _tabs,
           tabs: [
-            Tab(text: '下载队列 (${torrents.length})'),
-            Tab(text: 'PT RSS 订阅 (${_feeds.length})'),
+            Tab(text: '下载队列 (${downloading.length})'),
+            Tab(text: 'PT 保种 (${seeding.length})'),
+            Tab(text: 'PT RSS (${_feeds.length})'),
           ],
         ),
       ),
@@ -353,18 +356,20 @@ class _DownloadsScreenState extends State<DownloadsScreen>
               : TabBarView(
                   controller: _tabs,
                   children: [
-                    _buildQueueTab(ov, torrents, libMap),
+                    _buildTorrentListTab(ov, downloading, libMap, seedingTab: false),
+                    _buildTorrentListTab(ov, seeding, libMap, seedingTab: true),
                     _buildFeedsTab(libMap),
                   ],
                 ),
     );
   }
 
-  Widget _buildQueueTab(
+  Widget _buildTorrentListTab(
     DownloadsOverview? ov,
     List<LiveTorrent> torrents,
-    Map<int, String> libMap,
-  ) {
+    Map<int, String> libMap, {
+    required bool seedingTab,
+  }) {
     return RefreshIndicator(
       onRefresh: () => _load(silent: true),
       child: ListView(
@@ -380,7 +385,7 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                 border: Border.all(color: AppColors.accentGold),
               ),
               child: const Text(
-                '尚未启用或配置 qBittorrent，请先在服务端 Web 管理后台「系统设置」中填写 qBittorrent 地址与凭据。',
+                '尚未启用或配置 qBittorrent，请先在服务端 Web 管理后台「RSS 与下载 -> 下载器配置」中填写连接信息。',
                 style: TextStyle(color: AppColors.textPrimary),
               ),
             )
@@ -399,12 +404,12 @@ class _DownloadsScreenState extends State<DownloadsScreen>
               ),
             ),
           if (torrents.isEmpty)
-            const Padding(
-              padding: EdgeInsets.symmetric(vertical: 48),
+            Padding(
+              padding: const EdgeInsets.symmetric(vertical: 48),
               child: Center(
                 child: Text(
-                  '当前暂无 qBittorrent 任务',
-                  style: TextStyle(color: AppColors.textSecondary),
+                  seedingTab ? '暂无做种或已完成任务' : '当前没有正在下载的任务',
+                  style: const TextStyle(color: AppColors.textSecondary),
                 ),
               ),
             )
@@ -446,26 +451,32 @@ class _DownloadsScreenState extends State<DownloadsScreen>
                             ),
                         ],
                       ),
-                      const SizedBox(height: 6),
-                      LinearProgressIndicator(
-                        value: t.progress.clamp(0.0, 1.0),
-                        minHeight: 6,
-                        borderRadius: BorderRadius.circular(4),
-                      ),
+                      if (!seedingTab) ...[
+                        const SizedBox(height: 6),
+                        LinearProgressIndicator(
+                          value: t.progress.clamp(0.0, 1.0),
+                          minHeight: 6,
+                          borderRadius: BorderRadius.circular(4),
+                        ),
+                      ],
                       const SizedBox(height: 8),
                       Wrap(
                         spacing: 12,
                         runSpacing: 4,
                         children: [
                           Text(
-                            '${(t.progress * 100).toStringAsFixed(1)}% · ${formatBytes(t.size)}',
+                            seedingTab
+                                ? formatBytes(t.size)
+                                : '${(t.progress * 100).toStringAsFixed(1)}% · ${formatBytes(t.size)}',
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textSecondary,
                             ),
                           ),
                           Text(
-                            '↓ ${_formatSpeed(t.dlSpeed)}  ↑ ${_formatSpeed(t.upSpeed)} · ETA ${_formatEta(t.eta)}',
+                            seedingTab
+                                ? '↑ ${_formatSpeed(t.upSpeed)}'
+                                : '↓ ${_formatSpeed(t.dlSpeed)}  ↑ ${_formatSpeed(t.upSpeed)} · ETA ${_formatEta(t.eta)}',
                             style: const TextStyle(
                               fontSize: 12,
                               color: AppColors.textSecondary,

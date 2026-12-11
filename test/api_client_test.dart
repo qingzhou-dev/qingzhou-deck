@@ -512,8 +512,17 @@ void main() {
       expect(ov.qbConfigured, isTrue);
       expect(ov.torrents, hasLength(1));
       expect(ov.torrents.first.progress, 0.75);
+      expect(ov.torrents.first.isSeeding, isFalse);
       expect(ov.torrents.first.jobId, 9);
       expect(ov.jobs.first.status, 'downloading');
+
+      final seedingTorrent = LiveTorrent.fromJson({
+        'hash': 'def456',
+        'name': 'Seed.2026',
+        'progress': 1.0,
+        'state': 'stalledUP',
+      });
+      expect(seedingTorrent.isSeeding, isTrue);
 
       final feeds = await api.listRssFeeds();
       expect(feeds, hasLength(1));
