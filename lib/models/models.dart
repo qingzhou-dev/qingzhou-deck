@@ -149,6 +149,8 @@ class Library {
         return '剧集';
       case 'anime':
         return '番剧';
+      case 'mixed':
+        return '混合';
       default:
         return mediaType;
     }

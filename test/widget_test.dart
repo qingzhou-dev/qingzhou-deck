@@ -51,17 +51,28 @@ void main() {
     expect(find.byType(NavigationRail), findsOneWidget);
     expect(find.text('首页'), findsWidgets);
     expect(find.text('媒体库'), findsWidgets);
-    expect(find.text('我的媒体库'), findsOneWidget);
-    expect(find.text('我的收藏'), findsOneWidget);
-    expect(find.text('收藏影片D'), findsWidgets);
+    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('继续观看'), findsOneWidget);
+    expect(find.text('收藏'), findsOneWidget);
     expect(find.text('电影库'), findsOneWidget);
+    // "全部" shows only completely unwatched items; in-progress live in "继续观看"
+    expect(find.text('未看影片E'), findsOneWidget);
+    expect(find.text('测试电影A'), findsNothing);
+    expect(find.text('测试剧集B'), findsNothing);
+    expect(find.text('测试电影C'), findsNothing);
+    expect(find.byIcon(Icons.check_rounded), findsNothing);
 
-    await tester.drag(find.byType(ListView).first, const Offset(0, -450));
+    // Tap continue watching pill and confirm in-progress items remain accessible
+    await tester.tap(find.text('继续观看'));
     await tester.pumpAndSettle();
+    expect(find.text('测试电影A'), findsOneWidget);
+    expect(find.text('测试剧集B'), findsOneWidget);
 
-    expect(find.text('40%'), findsOneWidget);
-    expect(find.text('3/12 集'), findsOneWidget);
-    expect(find.byIcon(Icons.check_rounded), findsOneWidget);
+    // Tap favorites filter pill and confirm only unwatched favorites appear
+    await tester.tap(find.text('收藏'));
+    await tester.pumpAndSettle();
+    expect(find.text('收藏影片D'), findsOneWidget);
+    expect(find.text('已看收藏F'), findsNothing);
 
     // Switch to Library tab and verify compact filter bar with watch_status & favorite filter
     await tester.tap(find.text('媒体库').first);
@@ -71,6 +82,31 @@ void main() {
     expect(find.text('全部进度'), findsOneWidget);
     expect(find.text('收藏'), findsOneWidget);
     expect(find.text('筛选'), findsOneWidget);
+  });
+
+  testWidgets('Home poster wall opens ItemDetailScreen directly on narrow phone', (
+    WidgetTester tester,
+  ) async {
+    tester.view.physicalSize = const Size(360, 780);
+    tester.view.devicePixelRatio = 1.0;
+    addTearDown(tester.view.resetPhysicalSize);
+    addTearDown(tester.view.resetDevicePixelRatio);
+
+    SharedPreferences.setMockInitialValues({});
+    final session = _FakeAuthenticatedSession();
+
+    await tester.pumpWidget(QingzhouDeckApp(session: session));
+    await tester.pumpAndSettle();
+
+    expect(find.text('全部'), findsOneWidget);
+    expect(find.text('未看影片E'), findsOneWidget);
+    expect(find.text('测试电影A'), findsNothing);
+    expect(find.text('测试电影C'), findsNothing);
+
+    await tester.tap(find.text('未看影片E'));
+    await tester.pumpAndSettle();
+
+    expect(find.byType(ItemDetailScreen), findsOneWidget);
   });
 
   testWidgets('ItemDetailScreen renders without overlap on narrow mobile viewport', (
@@ -279,6 +315,42 @@ class _FakeAuthenticatedSession extends SessionController {
     baseUrl: 'http://localhost:8090',
     accessToken: 'jwt',
     httpClient: MockClient((req) async {
+      if (req.url.path == '/api/v1/home/continue-watching') {
+        return http.Response.bytes(
+          utf8.encode(jsonEncode([
+            {
+              'item': {
+                'id': 10,
+                'library_id': 1,
+                'item_type': 'movie',
+                'title': '测试电影A',
+                'year': 2024,
+              },
+              'user_data': {
+                'position_sec': 400,
+                'duration_sec': 1000,
+                'is_watched': false,
+              },
+            },
+            {
+              'item': {
+                'id': 11,
+                'library_id': 1,
+                'item_type': 'series',
+                'title': '测试剧集B',
+                'year': 2024,
+              },
+              'user_data': {
+                'is_watched': false,
+                'watched_episodes': 3,
+                'total_episodes': 12,
+              },
+            },
+          ])),
+          200,
+          headers: {'content-type': 'application/json; charset=utf-8'},
+        );
+      }
       if (req.url.path == '/api/v1/home/recent') {
         return http.Response.bytes(
           utf8.encode(jsonEncode([
@@ -414,6 +486,38 @@ class _FakeAuthenticatedSession extends SessionController {
                   'year': 2022,
                   'user_data': {
                     'is_favorite': true,
+                    'is_watched': false,
+                  },
+                },
+                {
+                  'id': 21,
+                  'library_id': 1,
+                  'item_type': 'movie',
+                  'title': '已看收藏F',
+                  'year': 2021,
+                  'user_data': {
+                    'is_favorite': true,
+                    'is_watched': true,
+                  },
+                },
+              ],
+              'total': 2,
+            })),
+            200,
+            headers: {'content-type': 'application/json; charset=utf-8'},
+          );
+        }
+        if (req.url.queryParameters['watch_status'] == 'unwatched') {
+          return http.Response.bytes(
+            utf8.encode(jsonEncode({
+              'items': [
+                {
+                  'id': 22,
+                  'library_id': 1,
+                  'item_type': 'movie',
+                  'title': '未看影片E',
+                  'year': 2025,
+                  'user_data': {
                     'is_watched': false,
                   },
                 },
