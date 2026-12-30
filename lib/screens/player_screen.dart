@@ -411,6 +411,8 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   void _attachExoController(ExoPlayerController controller) {
     if (identical(_exoController, controller)) return;
+    // Capture pending open BEFORE _disposeExoController() clears it.
+    final pending = _pendingExoOpen;
     _disposeExoController();
     _exoController = controller;
     _exoSubs.addAll([
@@ -474,13 +476,19 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }),
       controller.errorStream.listen((msg) {
         if (!mounted || !_useExoPlayer) return;
-        _showWarningMessage('exo_error', 'ExoPlayer 播放异常：$msg');
+        if (_duration == Duration.zero && !_playing) {
+          setState(() {
+            _error = 'ExoPlayer 播放失败：$msg';
+            _buffering = false;
+            _initializing = false;
+          });
+        } else {
+          _showWarningMessage('exo_error', 'ExoPlayer 播放异常：$msg');
+        }
       }),
     ]);
 
-    final pending = _pendingExoOpen;
     if (pending != null) {
-      _pendingExoOpen = null;
       unawaited(
         controller.open(
           pending.url,
@@ -738,6 +746,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
         final extSpecs = _buildExoExternalSubs(source, tokenResp.token);
         setState(() {
           _useExoPlayer = true;
+          _buffering = true;
           _exoAudioTracks = const [];
           _exoSubtitleTracks = const [];
           _initializing = false;
@@ -2052,19 +2061,22 @@ class _PlayerScreenState extends State<PlayerScreen> {
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
-                    Center(
+                    Positioned.fill(
                       child: _useExoPlayer
                           ? IgnorePointer(
                               child: ExoPlayerSurface(
+                                key: const ValueKey('exo_player_surface'),
                                 onControllerCreated: _attachExoController,
                               ),
                             )
-                          : RepaintBoundary(
-                              child: Video(
-                                controller: _videoController,
-                                controls: NoVideoControls,
-                                subtitleViewConfiguration:
-                                    buildSubtitleViewConfig(),
+                          : Center(
+                              child: RepaintBoundary(
+                                child: Video(
+                                  controller: _videoController,
+                                  controls: NoVideoControls,
+                                  subtitleViewConfiguration:
+                                      buildSubtitleViewConfig(),
+                                ),
                               ),
                             ),
                     ),

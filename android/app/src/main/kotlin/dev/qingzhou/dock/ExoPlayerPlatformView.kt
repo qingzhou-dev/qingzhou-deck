@@ -5,7 +5,11 @@ import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
+import android.util.Log
+import android.view.LayoutInflater
 import android.view.View
+import android.view.ViewGroup
+import android.widget.FrameLayout
 import androidx.annotation.OptIn
 import androidx.media3.common.AudioAttributes
 import androidx.media3.common.C
@@ -24,6 +28,15 @@ import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.trackselection.DefaultTrackSelector
+import androidx.media3.extractor.DefaultExtractorsFactory
+import androidx.media3.extractor.Extractor
+import androidx.media3.extractor.ExtractorInput
+import androidx.media3.extractor.ExtractorOutput
+import androidx.media3.extractor.ExtractorsFactory
+import androidx.media3.extractor.PositionHolder
+import androidx.media3.extractor.SeekMap
+import androidx.media3.extractor.TrackOutput
+import androidx.media3.extractor.mkv.MatroskaExtractor
 import androidx.media3.ui.AspectRatioFrameLayout
 import androidx.media3.ui.CaptionStyleCompat
 import androidx.media3.ui.PlayerView
@@ -63,17 +76,32 @@ class ExoPlayerPlatformView(
             .build()
     }
 
+    private val userAgent = "QingzhouDeck/ExoPlayer"
+
     private val httpFactory = DefaultHttpDataSource.Factory()
         .setAllowCrossProtocolRedirects(true)
         .setConnectTimeoutMs(15_000)
         .setReadTimeoutMs(30_000)
-        .setUserAgent("QingzhouDeck/ExoPlayer")
+        .setUserAgent(userAgent)
+
+    private val extractorsFactory = ExtractorsFactory {
+        DefaultExtractorsFactory().createExtractors().map { ext ->
+            if (ext is MatroskaExtractor) {
+                ChainedSeekHeadMatroskaWrapper(ext, { currentUrl }, userAgent)
+            } else {
+                ext
+            }
+        }.toTypedArray()
+    }
+
+    private var lastError: String? = null
 
     private val renderersFactory = DefaultRenderersFactory(context)
-        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_ON)
+        .setExtensionRendererMode(DefaultRenderersFactory.EXTENSION_RENDERER_MODE_OFF)
+        .setEnableDecoderFallback(true)
 
     private val exoPlayer: ExoPlayer = ExoPlayer.Builder(context, renderersFactory)
-        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory))
+        .setMediaSourceFactory(DefaultMediaSourceFactory(httpFactory, extractorsFactory))
         .setTrackSelector(trackSelector)
         .build()
         .apply {
@@ -87,11 +115,23 @@ class ExoPlayerPlatformView(
             addListener(this@ExoPlayerPlatformView)
         }
 
-    private val playerView: PlayerView = PlayerView(context).apply {
+    private fun inflatePlayerView(ctx: Context): PlayerView {
+        return try {
+            LayoutInflater.from(ctx)
+                .inflate(R.layout.qingzhou_exo_player_view, null, false) as PlayerView
+        } catch (t: Throwable) {
+            Log.e("ExoPlayerView", "Failed to inflate qingzhou_exo_player_view.xml; falling back", t)
+            lastError = "PlayerView inflate failed: ${t.localizedMessage ?: t.javaClass.simpleName}"
+            PlayerView(ctx)
+        }
+    }
+
+    private val playerView: PlayerView = inflatePlayerView(context).apply {
         useController = false
         setShowBuffering(PlayerView.SHOW_BUFFERING_NEVER)
         resizeMode = AspectRatioFrameLayout.RESIZE_MODE_FIT
         setBackgroundColor(Color.BLACK)
+        keepScreenOn = true
         subtitleView?.apply {
             setStyle(
                 CaptionStyleCompat(
@@ -109,6 +149,22 @@ class ExoPlayerPlatformView(
         player = exoPlayer
     }
 
+    private val rootView: FrameLayout = FrameLayout(context).apply {
+        setBackgroundColor(Color.BLACK)
+        layoutParams = ViewGroup.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            ViewGroup.LayoutParams.MATCH_PARENT,
+        )
+        addView(
+            playerView,
+            FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.MATCH_PARENT,
+                FrameLayout.LayoutParams.MATCH_PARENT,
+            ),
+        )
+    }
+
+    @Volatile
     private var currentUrl: String? = null
     private var currentExternalSubs: MutableList<MediaItem.SubtitleConfiguration> = mutableListOf()
     private var currentTracks: Tracks = Tracks.EMPTY
@@ -127,7 +183,7 @@ class ExoPlayerPlatformView(
         mainHandler.post(tickRunnable)
     }
 
-    override fun getView(): View = playerView
+    override fun getView(): View = rootView
 
     override fun dispose() {
         if (disposed) return
@@ -145,6 +201,9 @@ class ExoPlayerPlatformView(
         eventSink = events
         emitState()
         emitTracks(currentTracks)
+        lastError?.let { err ->
+            events?.success(mapOf("type" to "error", "message" to err))
+        }
     }
 
     override fun onCancel(arguments: Any?) {
@@ -167,18 +226,27 @@ class ExoPlayerPlatformView(
                 val autoPlay = call.argument<Boolean>("play") ?: true
                 val extRaw = call.argument<List<Map<String, Any?>>>("externalSubs") ?: emptyList()
 
+                lastError = null
                 currentUrl = url
                 currentExternalSubs = extRaw.mapNotNull { buildSubtitleConfig(it) }.toMutableList()
 
-                val mediaItem = MediaItem.Builder()
-                    .setUri(Uri.parse(url))
-                    .setSubtitleConfigurations(currentExternalSubs)
-                    .build()
+                try {
+                    val mediaItem = MediaItem.Builder()
+                        .setUri(Uri.parse(url))
+                        .setSubtitleConfigurations(currentExternalSubs)
+                        .build()
 
-                exoPlayer.setMediaItem(mediaItem, startMs)
-                exoPlayer.prepare()
-                exoPlayer.playWhenReady = autoPlay
-                result.success(null)
+                    exoPlayer.setMediaItem(mediaItem, startMs)
+                    exoPlayer.prepare()
+                    exoPlayer.playWhenReady = autoPlay
+                    result.success(null)
+                } catch (t: Throwable) {
+                    val msg = t.localizedMessage ?: t.toString()
+                    Log.e("ExoPlayerView", "open failed", t)
+                    lastError = msg
+                    eventSink?.success(mapOf("type" to "error", "message" to msg))
+                    result.error("OPEN_FAILED", msg, null)
+                }
             }
 
             "play" -> {
@@ -203,6 +271,10 @@ class ExoPlayerPlatformView(
 
             "seekTo" -> {
                 val posMs = (call.argument<Number>("positionMs")?.toLong() ?: 0L).coerceAtLeast(0L)
+                Log.i(
+                    "ExoPlayerView",
+                    "seekTo posMs=$posMs cur=${exoPlayer.currentPosition} dur=${exoPlayer.duration} seekable=${exoPlayer.isCurrentMediaItemSeekable}",
+                )
                 exoPlayer.seekTo(posMs)
                 emitState()
                 result.success(null)
@@ -323,6 +395,10 @@ class ExoPlayerPlatformView(
     }
 
     override fun onPlaybackStateChanged(playbackState: Int) {
+        Log.i(
+            "ExoPlayerView",
+            "state=$playbackState pos=${exoPlayer.currentPosition} dur=${exoPlayer.duration} seekable=${exoPlayer.isCurrentMediaItemSeekable}",
+        )
         emitState()
     }
 
@@ -344,10 +420,13 @@ class ExoPlayerPlatformView(
     }
 
     override fun onPlayerError(error: PlaybackException) {
+        val msg = "${error.errorCodeName}: ${error.localizedMessage ?: error.cause?.localizedMessage ?: "播放失败"}"
+        Log.e("ExoPlayerView", msg, error)
+        lastError = msg
         eventSink?.success(
             mapOf(
                 "type" to "error",
-                "message" to (error.localizedMessage ?: error.errorCodeName),
+                "message" to msg,
             ),
         )
     }
@@ -416,4 +495,44 @@ class ExoPlayerPlatformView(
             codec.contains("dvd") ||
             codec.contains("dvb")
     }
+}
+
+@OptIn(UnstableApi::class)
+private class ChainedSeekHeadMatroskaWrapper(
+    private val delegate: MatroskaExtractor,
+    private val urlProvider: () -> String?,
+    private val userAgent: String,
+) : Extractor {
+    override fun sniff(input: ExtractorInput): Boolean = delegate.sniff(input)
+
+    override fun init(output: ExtractorOutput) {
+        delegate.init(object : ExtractorOutput {
+            override fun track(id: Int, type: Int): TrackOutput = output.track(id, type)
+
+            override fun endTracks() = output.endTracks()
+
+            override fun seekMap(seekMap: SeekMap) {
+                if (!seekMap.isSeekable && seekMap.durationUs > 0L) {
+                    val url = urlProvider()
+                    if (!url.isNullOrBlank()) {
+                        val patched = MatroskaChainedCues.fetchSeekMap(url, seekMap.durationUs, userAgent)
+                        if (patched != null) {
+                            output.seekMap(patched)
+                            return
+                        }
+                    }
+                }
+                output.seekMap(seekMap)
+            }
+        })
+    }
+
+    override fun read(input: ExtractorInput, seekPosition: PositionHolder): Int =
+        delegate.read(input, seekPosition)
+
+    override fun seek(position: Long, timeUs: Long) = delegate.seek(position, timeUs)
+
+    override fun release() = delegate.release()
+
+    override fun getUnderlyingImplementation(): Extractor = delegate
 }

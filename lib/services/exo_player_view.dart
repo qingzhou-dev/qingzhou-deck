@@ -283,10 +283,13 @@ class ExoPlayerSurface extends StatelessWidget {
     if (!isAndroidExoSupported()) {
       return const SizedBox.shrink();
     }
+    // Use standard AndroidView (Virtual Display) paired with PlayerView(surface_type=texture_view).
+    // TextureView renders both video frames and Media3 PGS bitmap subtitles into the Virtual Display
+    // without SurfaceView black-screen issues or Hybrid Composition freezes/crashes.
     return AndroidView(
       viewType: 'dev.qingzhou.dock/exoplayer_view',
-      onPlatformViewCreated: (int viewId) {
-        onControllerCreated(ExoPlayerController(viewId));
+      onPlatformViewCreated: (int id) {
+        onControllerCreated(ExoPlayerController(id));
       },
     );
   }
