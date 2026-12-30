@@ -12,6 +12,12 @@ on:
   release:
     types: [published]
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: '上传到的预发布 Release Tag（留空默认 nightly）'
+        required: false
+        default: 'nightly'
+        type: string
 
 permissions:
   contents: write
@@ -47,9 +53,46 @@ jobs:
       - name: Run Tests
         run: flutter test
 
+  prepare-release:
+    name: Prepare Release
+    needs: test
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
+    runs-on: ubuntu-latest
+    outputs:
+      tag_name: ${{ steps.meta.outputs.tag_name }}
+      prerelease: ${{ steps.meta.outputs.prerelease }}
+    steps:
+      - name: Resolve Release Metadata
+        id: meta
+        shell: bash
+        env:
+          INPUT_TAG: ${{ inputs.release_tag }}
+        run: |
+          if [ "${{ github.event_name }}" = "release" ]; then
+            echo "tag_name=${{ github.ref_name }}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=${{ github.event.release.prerelease }}" >> "$GITHUB_OUTPUT"
+          else
+            TAG="${INPUT_TAG:-nightly}"
+            echo "tag_name=${TAG}" >> "$GITHUB_OUTPUT"
+            echo "prerelease=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Ensure Prerelease Exists
+        if: github.event_name == 'workflow_dispatch'
+        uses: softprops/action-gh-release@v3
+        with:
+          tag_name: ${{ steps.meta.outputs.tag_name }}
+          name: "Pre-release (${{ steps.meta.outputs.tag_name }})"
+          target_commitish: ${{ github.sha }}
+          prerelease: true
+          make_latest: 'false'
+
   build-android:
     name: Build Android APK
-    needs: test
+    needs:
+      - test
+      - prepare-release
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -113,28 +156,27 @@ jobs:
           flutter build apk --release --split-per-abi ${BUILD_ARGS}
           mkdir -p dist
           cp build/app/outputs/flutter-apk/qingzhou-deck-*-release.apk dist/
+          (cd dist && sha256sum *.apk > SHA256SUMS-android.txt)
 
-      - name: Upload Android arm64-v8a APK
-        uses: actions/upload-artifact@v7
+      - name: Upload Android Assets to Release
+        uses: softprops/action-gh-release@v3
         with:
-          path: dist/qingzhou-deck-arm64-v8a-release.apk
-          archive: false
-
-      - name: Upload Android armeabi-v7a APK
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/qingzhou-deck-armeabi-v7a-release.apk
-          archive: false
-
-      - name: Upload Android x86_64 APK
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/qingzhou-deck-x86_64-release.apk
-          archive: false
+          tag_name: ${{ needs.prepare-release.outputs.tag_name }}
+          prerelease: ${{ needs.prepare-release.outputs.prerelease == 'true' }}
+          make_latest: ${{ github.event_name == 'release' && 'legacy' || 'false' }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/qingzhou-deck-arm64-v8a-release.apk
+            dist/qingzhou-deck-armeabi-v7a-release.apk
+            dist/qingzhou-deck-x86_64-release.apk
+            dist/SHA256SUMS-android.txt
 
   build-windows:
     name: Build Windows Installer Zip
-    needs: test
+    needs:
+      - test
+      - prepare-release
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -173,16 +215,26 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force -Path dist | Out-Null
           Compress-Archive -Path "build/windows/x64/runner/Release/*" -DestinationPath "dist/qingzhou-deck-windows-x64.zip" -Force
+          $hash = (Get-FileHash "dist/qingzhou-deck-windows-x64.zip" -Algorithm SHA256).Hash.ToLower()
+          "$hash  qingzhou-deck-windows-x64.zip" | Set-Content -Path "dist/SHA256SUMS-windows.txt" -Encoding ascii
 
-      - name: Upload Windows Artifacts
-        uses: actions/upload-artifact@v7
+      - name: Upload Windows Assets to Release
+        uses: softprops/action-gh-release@v3
         with:
-          path: dist/qingzhou-deck-windows-x64.zip
-          archive: false
+          tag_name: ${{ needs.prepare-release.outputs.tag_name }}
+          prerelease: ${{ needs.prepare-release.outputs.prerelease == 'true' }}
+          make_latest: ${{ github.event_name == 'release' && 'legacy' || 'false' }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/qingzhou-deck-windows-x64.zip
+            dist/SHA256SUMS-windows.txt
 
   build-macos:
     name: Build macOS DMG
-    needs: test
+    needs:
+      - test
+      - prepare-release
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: macos-latest
     timeout-minutes: 45
     steps:
@@ -227,16 +279,25 @@ jobs:
           cp -R "$APP_BUNDLE" dmg_stage/"Qingzhou Deck.app"
           ln -s /Applications dmg_stage/Applications
           hdiutil create -volname "Qingzhou Deck" -srcfolder dmg_stage -ov -format UDZO dist/qingzhou-deck-macos.dmg
+          (cd dist && shasum -a 256 qingzhou-deck-macos.dmg > SHA256SUMS-macos.txt)
 
-      - name: Upload macOS Artifacts
-        uses: actions/upload-artifact@v7
+      - name: Upload macOS Assets to Release
+        uses: softprops/action-gh-release@v3
         with:
-          path: dist/qingzhou-deck-macos.dmg
-          archive: false
+          tag_name: ${{ needs.prepare-release.outputs.tag_name }}
+          prerelease: ${{ needs.prepare-release.outputs.prerelease == 'true' }}
+          make_latest: ${{ github.event_name == 'release' && 'legacy' || 'false' }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/qingzhou-deck-macos.dmg
+            dist/SHA256SUMS-macos.txt
 
   build-linux:
     name: Build Linux Bundle
-    needs: test
+    needs:
+      - test
+      - prepare-release
+    if: github.event_name == 'release' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
@@ -288,45 +349,15 @@ jobs:
           mkdir -p dist linux_stage
           cp -a build/linux/x64/release/bundle linux_stage/qingzhou-deck
           tar -C linux_stage -czf dist/qingzhou-deck-linux-x64.tar.gz qingzhou-deck
+          (cd dist && sha256sum qingzhou-deck-linux-x64.tar.gz > SHA256SUMS-linux.txt)
 
-      - name: Upload Linux Artifacts
-        uses: actions/upload-artifact@v7
-        with:
-          path: dist/qingzhou-deck-linux-x64.tar.gz
-          archive: false
-
-  release:
-    name: Publish Release Assets
-    needs:
-      - build-android
-      - build-windows
-      - build-macos
-      - build-linux
-    if: >-
-      !cancelled() &&
-      github.event_name == 'release' &&
-      needs.build-android.result == 'success' &&
-      needs.build-windows.result == 'success' &&
-      needs.build-linux.result == 'success'
-    runs-on: ubuntu-latest
-    steps:
-      - name: Warn If macOS Build Missing
-        if: needs.build-macos.result != 'success'
-        run: |
-          echo "::warning::build-macos ended with '${{ needs.build-macos.result }}'. Publishing available assets; re-run failed jobs later to attach macOS DMG."
-
-      - name: Download All Build Artifacts
-        uses: actions/download-artifact@v8
-        with:
-          path: dist
-          merge-multiple: true
-
-      - name: Generate SHA256 Checksums
-        working-directory: dist
-        run: sha256sum * > SHA256SUMS.txt
-
-      - name: Upload Assets to GitHub Release
+      - name: Upload Linux Assets to Release
         uses: softprops/action-gh-release@v3
         with:
-          tag_name: ${{ github.ref_name }}
-          files: dist/*
+          tag_name: ${{ needs.prepare-release.outputs.tag_name }}
+          prerelease: ${{ needs.prepare-release.outputs.prerelease == 'true' }}
+          make_latest: ${{ github.event_name == 'release' && 'legacy' || 'false' }}
+          fail_on_unmatched_files: true
+          files: |
+            dist/qingzhou-deck-linux-x64.tar.gz
+            dist/SHA256SUMS-linux.txt
