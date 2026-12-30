@@ -18,3 +18,15 @@ enum AndroidAudioOut {
   /// AudioTrack first (lower hardware latency on some devices).
   audiotrack,
 }
+
+enum AndroidPlayerEngine {
+  /// Auto-select: use ExoPlayer (Media3) when the source only has embedded bitmap subtitles (PGS/DVD),
+  /// otherwise use mpv (media_kit).
+  auto,
+
+  /// Always use mpv (media_kit).
+  mpv,
+
+  /// Always use AndroidX Media3 (ExoPlayer) with native PGS bitmap subtitle rendering.
+  exo,
+}

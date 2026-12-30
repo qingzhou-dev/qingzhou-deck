@@ -7,6 +7,7 @@ import 'package:media_kit_video/media_kit_video.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/models.dart';
+import '../services/exo_player_view.dart';
 import '../services/mpv_tuning.dart';
 import '../state/session_controller.dart';
 import '../theme/app_theme.dart';
@@ -71,6 +72,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
   static const _prefHwdecMode = 'dock_player_hwdec_mode';
   static const _prefAndroidAo = 'dock_player_android_ao';
   static const _prefStereoDownmix = 'dock_player_stereo_downmix';
+  static const _prefAndroidEngine = 'dock_player_android_engine';
 
   bool _didInitialSeek = false;
   int _pendingSeekSec = 0;
@@ -80,7 +82,23 @@ class _PlayerScreenState extends State<PlayerScreen> {
   double _audioDelaySec = 0.0;
   HwdecMode _hwdecMode = HwdecMode.copySafe;
   AndroidAudioOut _androidAudioOut = AndroidAudioOut.opensles;
+  AndroidPlayerEngine _androidEngine = AndroidPlayerEngine.auto;
   bool _stereoDownmix = false;
+
+  // Android ExoPlayer (Media3) engine state
+  bool _useExoPlayer = false;
+  ExoPlayerController? _exoController;
+  final List<StreamSubscription<dynamic>> _exoSubs = [];
+  List<ExoTrack> _exoAudioTracks = const [];
+  List<ExoTrack> _exoSubtitleTracks = const [];
+  ({String url, Duration start, List<ExoExternalSubtitleSpec> externalSubs})?
+      _pendingExoOpen;
+
+  // Horizontal swipe-to-seek gesture state
+  double _dragStartX = 0;
+  int _dragBaseSec = 0;
+  int _dragSeekDeltaSec = 0;
+  int? _dragSeekTargetSec;
 
   final ValueNotifier<Duration> _positionNotifier =
       ValueNotifier(Duration.zero);
@@ -349,12 +367,180 @@ class _PlayerScreenState extends State<PlayerScreen> {
     for (final s in _subs) {
       s.cancel();
     }
+    _disposeExoController();
     _positionNotifier.dispose();
     _positionSecNotifier.dispose();
     _scrubSecNotifier.dispose();
     _focusNode.dispose();
     _player.dispose();
     super.dispose();
+  }
+
+  void _disposeExoController() {
+    for (final s in _exoSubs) {
+      s.cancel();
+    }
+    _exoSubs.clear();
+    _exoController?.dispose();
+    _exoController = null;
+    _exoAudioTracks = const [];
+    _exoSubtitleTracks = const [];
+    _pendingExoOpen = null;
+  }
+
+  bool _sourceHasOnlyBitmapSubtitles(MediaSource source) {
+    final textExtSubs = source.externalSubtitles.where(
+      (s) => !_isBitmapSubtitleCodec(s.codec),
+    );
+    if (textExtSubs.isNotEmpty) return false;
+    final embSubs = source.streams
+        .where((s) => s.streamType == 'subtitle' && !s.isExternal)
+        .toList();
+    if (embSubs.isEmpty) return false;
+    return embSubs.every((s) => _isBitmapSubtitleCodec(s.codec));
+  }
+
+  bool _shouldUseExoForSource(MediaSource source) {
+    if (!isAndroidExoSupported()) return false;
+    return switch (_androidEngine) {
+      AndroidPlayerEngine.exo => true,
+      AndroidPlayerEngine.mpv => false,
+      AndroidPlayerEngine.auto => _sourceHasOnlyBitmapSubtitles(source),
+    };
+  }
+
+  void _attachExoController(ExoPlayerController controller) {
+    if (identical(_exoController, controller)) return;
+    _disposeExoController();
+    _exoController = controller;
+    _exoSubs.addAll([
+      controller.stateStream.listen((st) {
+        if (!mounted || !_useExoPlayer) return;
+        if (st.duration > Duration.zero && st.duration != _duration) {
+          setState(() => _duration = st.duration);
+        }
+        if (_scrubSecNotifier.value == null && _dragSeekTargetSec == null) {
+          final lockTarget = _seekLockTargetSec;
+          if (lockTarget != null) {
+            if (_seekInFlight) return;
+            final withinTarget = (st.position.inSeconds - lockTarget).abs() <= 2;
+            if (withinTarget) {
+              _seekLockTargetSec = null;
+              _ignorePositionUntil = null;
+            } else {
+              final until = _ignorePositionUntil;
+              if (until == null) {
+                _ignorePositionUntil = DateTime.now().add(
+                  const Duration(milliseconds: 1200),
+                );
+              } else if (DateTime.now().isAfter(until)) {
+                _seekLockTargetSec = null;
+                _ignorePositionUntil = null;
+              }
+            }
+          }
+          if (_seekLockTargetSec == null) {
+            _positionNotifier.value = st.position;
+            if (st.position.inSeconds != _positionSecNotifier.value) {
+              _positionSecNotifier.value = st.position.inSeconds;
+            }
+          }
+        }
+        if (st.playing != _playing ||
+            st.buffering != _buffering ||
+            (st.speed - _rate).abs() > 0.001) {
+          final wasPlaying = _playing;
+          setState(() {
+            _playing = st.playing;
+            _buffering = st.buffering;
+            _rate = st.speed;
+            _volume = (st.volume * 100.0).clamp(0.0, 100.0);
+          });
+          if (wasPlaying && !st.playing) {
+            _sendProgressReport();
+          }
+        }
+        if (st.completed) {
+          _sendProgressReport(forceComplete: true);
+        }
+      }),
+      controller.audioTracksStream.listen((tracks) {
+        if (!mounted || !_useExoPlayer) return;
+        setState(() => _exoAudioTracks = tracks);
+      }),
+      controller.subtitleTracksStream.listen((tracks) {
+        if (!mounted || !_useExoPlayer) return;
+        setState(() => _exoSubtitleTracks = tracks);
+      }),
+      controller.errorStream.listen((msg) {
+        if (!mounted || !_useExoPlayer) return;
+        _showWarningMessage('exo_error', 'ExoPlayer 播放异常：$msg');
+      }),
+    ]);
+
+    final pending = _pendingExoOpen;
+    if (pending != null) {
+      _pendingExoOpen = null;
+      unawaited(
+        controller.open(
+          pending.url,
+          start: pending.start,
+          play: true,
+          externalSubs: pending.externalSubs,
+        ),
+      );
+    }
+  }
+
+  List<ExoExternalSubtitleSpec> _buildExoExternalSubs(
+    MediaSource source,
+    String playbackToken,
+  ) {
+    final api = widget.session.api;
+    final preferred = source.externalSubtitles.isNotEmpty
+        ? _pickPreferredExternalSubtitle(source.externalSubtitles)
+        : null;
+    return source.externalSubtitles.map((sub) {
+      final lower = sub.codec.toLowerCase();
+      final mimeType = switch (lower) {
+        'vtt' => 'vtt',
+        'ass' || 'ssa' => 'ass',
+        'sup' => 'pgs',
+        _ => 'srt',
+      };
+      return ExoExternalSubtitleSpec(
+        url: api.subtitleUrl(sub.id, playbackToken, filename: sub.fileName),
+        mimeType: mimeType,
+        label: sub.title.isNotEmpty ? sub.title : sub.displayLabel,
+        language: sub.language,
+        id: 'ext_${sub.id}',
+        isDefault: preferred != null && sub.id == preferred.id,
+      );
+    }).toList();
+  }
+
+  Future<void> _enginePlayOrPause() async {
+    if (_useExoPlayer) {
+      await _exoController?.playOrPause();
+    } else {
+      await _player.playOrPause();
+    }
+  }
+
+  Future<void> _engineSetVolume(double vol0to100) async {
+    if (_useExoPlayer) {
+      await _exoController?.setVolume(vol0to100);
+    } else {
+      await _player.setVolume(vol0to100);
+    }
+  }
+
+  Future<void> _engineSetRate(double rate) async {
+    if (_useExoPlayer) {
+      await _exoController?.setSpeed(rate);
+    } else {
+      await _player.setRate(rate);
+    }
   }
 
   int _beginSeekLock(int targetSec) {
@@ -373,7 +559,11 @@ class _PlayerScreenState extends State<PlayerScreen> {
     bool reportProgress = true,
   }) async {
     try {
-      await _player.seek(Duration(seconds: targetSec));
+      if (_useExoPlayer) {
+        await _exoController?.seekTo(Duration(seconds: targetSec));
+      } else {
+        await _player.seek(Duration(seconds: targetSec));
+      }
     } finally {
       if (mounted && token == _seekToken) {
         _seekInFlight = false;
@@ -411,6 +601,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
       final hwName = prefs.getString(_prefHwdecMode);
       final aoName = prefs.getString(_prefAndroidAo);
       final downmix = prefs.getBool(_prefStereoDownmix);
+      final engineName = prefs.getString(_prefAndroidEngine);
       if (!mounted) return;
       setState(() {
         if (delay != null) _audioDelaySec = delay.clamp(-3.0, 3.0);
@@ -426,6 +617,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
             orElse: () => AndroidAudioOut.opensles,
           );
         }
+        if (engineName != null) {
+          _androidEngine = AndroidPlayerEngine.values.firstWhere(
+            (e) => e.name == engineName,
+            orElse: () => AndroidPlayerEngine.auto,
+          );
+        }
         if (downmix != null) _stereoDownmix = downmix;
       });
     } catch (_) {
@@ -437,6 +634,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     double? audioDelay,
     HwdecMode? hwdecMode,
     AndroidAudioOut? androidAudioOut,
+    AndroidPlayerEngine? androidEngine,
     bool? stereoDownmix,
   }) async {
     try {
@@ -449,6 +647,9 @@ class _PlayerScreenState extends State<PlayerScreen> {
       }
       if (androidAudioOut != null) {
         await prefs.setString(_prefAndroidAo, androidAudioOut.name);
+      }
+      if (androidEngine != null) {
+        await prefs.setString(_prefAndroidEngine, androidEngine.name);
       }
       if (stereoDownmix != null) {
         await prefs.setBool(_prefStereoDownmix, stereoDownmix);
@@ -523,6 +724,48 @@ class _PlayerScreenState extends State<PlayerScreen> {
       await _ensureSyncPrefsLoaded();
       if (!mounted || openGen != _openGeneration) return;
 
+      final nextUseExo = _shouldUseExoForSource(source);
+      final startDur = _pendingSeekSec > 0
+          ? Duration(seconds: _pendingSeekSec)
+          : Duration.zero;
+      _didInitialSeek = startDur > Duration.zero;
+      _pendingSeekSec = 0;
+
+      if (nextUseExo) {
+        if (!_useExoPlayer) {
+          await _player.pause();
+        }
+        final extSpecs = _buildExoExternalSubs(source, tokenResp.token);
+        setState(() {
+          _useExoPlayer = true;
+          _exoAudioTracks = const [];
+          _exoSubtitleTracks = const [];
+          _initializing = false;
+        });
+        final ctrl = _exoController;
+        if (ctrl != null) {
+          await ctrl.open(
+            streamUrl,
+            start: startDur,
+            play: true,
+            externalSubs: extSpecs,
+          );
+        } else {
+          _pendingExoOpen = (
+            url: streamUrl,
+            start: startDur,
+            externalSubs: extSpecs,
+          );
+        }
+        return;
+      }
+
+      if (_useExoPlayer) {
+        await _exoController?.pause();
+        _disposeExoController();
+        setState(() => _useExoPlayer = false);
+      }
+
       await configurePlayerAvSync(
         _player,
         androidAudioOut: _androidAudioOut,
@@ -533,12 +776,6 @@ class _PlayerScreenState extends State<PlayerScreen> {
       if (!shouldEnableLibass()) {
         await setMpvSubVisibility(_player, false);
       }
-
-      final startDur = _pendingSeekSec > 0
-          ? Duration(seconds: _pendingSeekSec)
-          : null;
-      _didInitialSeek = startDur != null;
-      _pendingSeekSec = 0;
 
       // Subscribe before open so we don't miss the initial track-list emission.
       final initialTracksFuture = _player.stream.tracks
@@ -552,7 +789,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
           .catchError((_) => const Tracks());
 
       await _player.open(
-        Media(streamUrl, start: startDur),
+        Media(streamUrl, start: startDur > Duration.zero ? startDur : null),
         play: true,
       );
       if (!mounted || openGen != _openGeneration) return;
@@ -967,9 +1204,69 @@ class _PlayerScreenState extends State<PlayerScreen> {
     } else {
       _doubleTapFeedbackTimer?.cancel();
       setState(() => _doubleTapSeekDelta = 0);
-      _player.playOrPause();
+      _enginePlayOrPause();
       _scheduleHideControls();
     }
+  }
+
+  void _handleHorizontalDragStart(DragStartDetails details) {
+    if (_screenLocked || _initializing || _duration <= Duration.zero) return;
+    _dragStartX = details.localPosition.dx;
+    _dragBaseSec = _position.inSeconds;
+    _relativeSeekDebounceTimer?.cancel();
+    ++_seekToken;
+    _seekInFlight = false;
+    setState(() {
+      _dragSeekDeltaSec = 0;
+      _dragSeekTargetSec = _dragBaseSec;
+    });
+    _scheduleHideControls();
+  }
+
+  void _handleHorizontalDragUpdate(
+    DragUpdateDetails details,
+    double viewportWidth,
+  ) {
+    if (_screenLocked || _initializing || _duration <= Duration.zero) return;
+    final durSec = _duration.inSeconds;
+    if (durSec <= 0) return;
+    final width = viewportWidth > 0 ? viewportWidth : MediaQuery.sizeOf(context).width;
+    final dx = details.localPosition.dx - _dragStartX;
+    final fullSwipeSec = (durSec * 0.25).clamp(30.0, 180.0);
+    final rawDelta = ((dx / width) * fullSwipeSec).round();
+    final target = (_dragBaseSec + rawDelta).clamp(0, durSec);
+    final actualDelta = target - _dragBaseSec;
+    _scrubSecNotifier.value = target.toDouble();
+    if (actualDelta != _dragSeekDeltaSec || target != _dragSeekTargetSec) {
+      setState(() {
+        _dragSeekDeltaSec = actualDelta;
+        _dragSeekTargetSec = target;
+      });
+    }
+    _scheduleHideControls();
+  }
+
+  Future<void> _handleHorizontalDragEnd(DragEndDetails details) async {
+    final target = _dragSeekTargetSec;
+    final delta = _dragSeekDeltaSec;
+    setState(() {
+      _dragSeekDeltaSec = 0;
+      _dragSeekTargetSec = null;
+    });
+    if (target == null || delta == 0) {
+      _scrubSecNotifier.value = null;
+      return;
+    }
+    await _commitScrubSeek(target);
+  }
+
+  void _handleHorizontalDragCancel() {
+    if (_dragSeekTargetSec == null && _dragSeekDeltaSec == 0) return;
+    setState(() {
+      _dragSeekDeltaSec = 0;
+      _dragSeekTargetSec = null;
+    });
+    _scrubSecNotifier.value = null;
   }
 
   void _triggerDoubleTapSeek(int stepSec) {
@@ -994,7 +1291,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
     if (event is! KeyDownEvent) return KeyEventResult.ignored;
     final key = event.logicalKey;
     if (key == LogicalKeyboardKey.space) {
-      _player.playOrPause();
+      _enginePlayOrPause();
       _scheduleHideControls();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowLeft) {
@@ -1004,15 +1301,15 @@ class _PlayerScreenState extends State<PlayerScreen> {
       _seekRelative(10);
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowUp) {
-      _player.setVolume((_volume + 10).clamp(0, 100));
+      _engineSetVolume((_volume + 10).clamp(0, 100));
       _scheduleHideControls();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.arrowDown) {
-      _player.setVolume((_volume - 10).clamp(0, 100));
+      _engineSetVolume((_volume - 10).clamp(0, 100));
       _scheduleHideControls();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.keyM) {
-      _player.setVolume(_volume > 0 ? 0 : 100);
+      _engineSetVolume(_volume > 0 ? 0 : 100);
       _scheduleHideControls();
       return KeyEventResult.handled;
     } else if (key == LogicalKeyboardKey.escape) {
@@ -1056,6 +1353,63 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _showAudioSheet() {
+    if (_useExoPlayer) {
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: AppColors.surface,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  '选择音轨 (ExoPlayer)',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if (_exoAudioTracks.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(
+                    '暂无可切换音轨',
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                )
+              else
+                for (final track in _exoAudioTracks)
+                  ListTile(
+                    leading: Icon(
+                      track.selected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                      color: track.selected
+                          ? AppColors.primary
+                          : AppColors.textSecondary,
+                    ),
+                    title: Text(
+                      track.displayLabel,
+                      style: const TextStyle(color: AppColors.textPrimary),
+                    ),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      await _exoController?.setAudioTrack(
+                        track.groupIndex,
+                        track.trackIndex,
+                      );
+                    },
+                  ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
     final embedded = _tracks.audio.where((t) => t.id != 'auto' && t.id != 'no').toList();
     final activeAudioId = _effectiveAudioTrackId();
     showModalBottomSheet<void>(
@@ -1191,6 +1545,82 @@ class _PlayerScreenState extends State<PlayerScreen> {
   }
 
   void _showSubtitleSheet() {
+    if (_useExoPlayer) {
+      final hasSelected = _exoSubtitleTracks.any((t) => t.selected);
+      showModalBottomSheet<void>(
+        context: context,
+        backgroundColor: AppColors.surface,
+        builder: (ctx) => SafeArea(
+          child: ListView(
+            shrinkWrap: true,
+            padding: const EdgeInsets.symmetric(vertical: 12),
+            children: [
+              const Padding(
+                padding: EdgeInsets.symmetric(horizontal: 20, vertical: 8),
+                child: Text(
+                  '选择字幕 (ExoPlayer)',
+                  style: TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 16,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              ListTile(
+                leading: Icon(
+                  !hasSelected
+                      ? Icons.radio_button_checked
+                      : Icons.radio_button_off,
+                  color: !hasSelected
+                      ? AppColors.primary
+                      : AppColors.textSecondary,
+                ),
+                title: const Text(
+                  '关闭字幕',
+                  style: TextStyle(color: AppColors.textPrimary),
+                ),
+                onTap: () async {
+                  Navigator.of(ctx).pop();
+                  await _exoController?.setSubtitleTrack(-1, -1);
+                },
+              ),
+              if (_exoSubtitleTracks.isEmpty)
+                const Padding(
+                  padding: EdgeInsets.all(20),
+                  child: Text(
+                    '暂无可切换字幕',
+                    style: TextStyle(color: AppColors.textSecondary),
+                  ),
+                )
+              else
+                for (final track in _exoSubtitleTracks)
+                  ListTile(
+                    leading: Icon(
+                      track.selected
+                          ? Icons.radio_button_checked
+                          : Icons.radio_button_off,
+                      color: track.selected
+                          ? AppColors.primary
+                          : AppColors.textSecondary,
+                    ),
+                    title: Text(
+                      track.displayLabel,
+                      style: const TextStyle(color: AppColors.textPrimary),
+                    ),
+                    onTap: () async {
+                      Navigator.of(ctx).pop();
+                      await _exoController?.setSubtitleTrack(
+                        track.groupIndex,
+                        track.trackIndex,
+                      );
+                    },
+                  ),
+            ],
+          ),
+        ),
+      );
+      return;
+    }
     final external = _activeSource.externalSubtitles;
     final embedded = _tracks.subtitle
         .where(
@@ -1353,12 +1783,56 @@ class _PlayerScreenState extends State<PlayerScreen> {
                       label: Text('${r}x'),
                       selected: (_rate - r).abs() < 0.01,
                       onSelected: (_) {
-                        _player.setRate(r);
+                        _engineSetRate(r);
                         Navigator.of(ctx).pop();
                       },
                     ),
                 ],
               ),
+              if (isAndroidExoSupported()) ...[
+                const SizedBox(height: 20),
+                Text(
+                  '播放内核 (Android) · 当前：${_useExoPlayer ? "ExoPlayer (Media3)" : "mpv (media_kit)"}',
+                  style: const TextStyle(
+                    color: AppColors.textPrimary,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+                const SizedBox(height: 4),
+                const Text(
+                  '自动模式在遇到蓝光 PGS/DVD 位图字幕时会自动切换到 ExoPlayer 以正常渲染字幕',
+                  style: TextStyle(color: AppColors.textSecondary, fontSize: 12),
+                ),
+                const SizedBox(height: 8),
+                Wrap(
+                  spacing: 8,
+                  runSpacing: 8,
+                  children: [
+                    for (final opt in const [
+                      (AndroidPlayerEngine.auto, '自动（推荐）'),
+                      (AndroidPlayerEngine.exo, 'ExoPlayer (支持 PGS)'),
+                      (AndroidPlayerEngine.mpv, 'mpv (media_kit)'),
+                    ])
+                      ChoiceChip(
+                        label: Text(opt.$2),
+                        selected: _androidEngine == opt.$1,
+                        onSelected: (_) async {
+                          final next = opt.$1;
+                          final curSec = _position.inSeconds;
+                          setState(() => _androidEngine = next);
+                          await _saveAudioSyncPref(androidEngine: next);
+                          if (ctx.mounted) Navigator.of(ctx).pop();
+                          await _openSource(
+                            _activeSource,
+                            bdmvFile: _activeBdmvFile,
+                            seekSec: curSec,
+                          );
+                        },
+                      ),
+                  ],
+                ),
+              ],
               const SizedBox(height: 20),
               Row(
                 children: [
@@ -1570,18 +2044,71 @@ class _PlayerScreenState extends State<PlayerScreen> {
                   _doubleTapLocalPos = details.localPosition;
                 },
                 onDoubleTap: () => _handleDoubleTap(constraints.maxWidth),
+                onHorizontalDragStart: _handleHorizontalDragStart,
+                onHorizontalDragUpdate: (details) =>
+                    _handleHorizontalDragUpdate(details, constraints.maxWidth),
+                onHorizontalDragEnd: _handleHorizontalDragEnd,
+                onHorizontalDragCancel: _handleHorizontalDragCancel,
                 child: Stack(
                   fit: StackFit.expand,
                   children: [
                     Center(
-                      child: RepaintBoundary(
-                        child: Video(
-                          controller: _videoController,
-                          controls: NoVideoControls,
-                          subtitleViewConfiguration: buildSubtitleViewConfig(),
+                      child: _useExoPlayer
+                          ? IgnorePointer(
+                              child: ExoPlayerSurface(
+                                onControllerCreated: _attachExoController,
+                              ),
+                            )
+                          : RepaintBoundary(
+                              child: Video(
+                                controller: _videoController,
+                                controls: NoVideoControls,
+                                subtitleViewConfiguration:
+                                    buildSubtitleViewConfig(),
+                              ),
+                            ),
+                    ),
+                    if (_dragSeekTargetSec != null &&
+                        _dragSeekDeltaSec != 0 &&
+                        _error == null)
+                      IgnorePointer(
+                        child: Center(
+                          child: Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 20,
+                              vertical: 12,
+                            ),
+                            decoration: BoxDecoration(
+                              color: Colors.black.withValues(alpha: 0.68),
+                              borderRadius: BorderRadius.circular(28),
+                              border: Border.all(
+                                color: Colors.white.withValues(alpha: 0.18),
+                              ),
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  _dragSeekDeltaSec > 0
+                                      ? Icons.fast_forward_rounded
+                                      : Icons.fast_rewind_rounded,
+                                  color: Colors.white,
+                                  size: 24,
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  '${_dragSeekDeltaSec > 0 ? "+" : ""}${_dragSeekDeltaSec}s · ${formatDurationSec(_dragSeekTargetSec!)} / ${formatDurationSec(_duration.inSeconds)}',
+                                  style: const TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 15,
+                                    fontWeight: FontWeight.w700,
+                                  ),
+                                ),
+                              ],
+                            ),
+                          ),
                         ),
                       ),
-                    ),
                     if (_initializing || (_buffering && _error == null))
                       const Center(
                         child: CircularProgressIndicator(color: AppColors.primary),
@@ -1874,7 +2401,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                         IconButton(
                                           tooltip: _playing ? '暂停' : '播放',
                                           onPressed: () {
-                                            _player.playOrPause();
+                                            _enginePlayOrPause();
                                             _scheduleHideControls();
                                           },
                                           icon: Icon(
@@ -1904,7 +2431,7 @@ class _PlayerScreenState extends State<PlayerScreen> {
                                         IconButton(
                                           tooltip: _volume > 0 ? '静音' : '取消静音',
                                           onPressed: () {
-                                            _player.setVolume(
+                                            _engineSetVolume(
                                               _volume > 0 ? 0 : 100,
                                             );
                                             _scheduleHideControls();

@@ -82,6 +82,16 @@ kotlin {
     }
 }
 
+dependencies {
+    val media3Version = "1.9.0"
+    implementation("androidx.media3:media3-exoplayer:$media3Version")
+    implementation("androidx.media3:media3-ui:$media3Version")
+    implementation("androidx.media3:media3-common:$media3Version")
+    // Software FFmpeg audio decoder fallback (AC3/EAC3/DTS/TrueHD/FLAC) for Android devices
+    // lacking hardware decoders (e.g. Blu-ray MKVs with AC3/DTS soundtracks).
+    implementation("org.jellyfin.media3:media3-ffmpeg-decoder:1.9.0+1")
+}
+
 flutter {
     source = "../.."
 }
