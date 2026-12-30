@@ -156,6 +156,11 @@ Future<void> setMpvSubVisibility(Player player, bool visible) async {
   final platform = player.platform;
   if (platform is! NativePlayer) return;
   try {
+    // On Android, blend bitmap subtitles (PGS/DVD) into the video output texture
+    // because media_kit_video's SurfaceTexture pipeline can drop unblended OSD overlays.
+    if (Platform.isAndroid) {
+      await platform.setProperty('blend-subtitles', visible ? 'yes' : 'no');
+    }
     await platform.setProperty('sub-visibility', visible ? 'yes' : 'no');
   } catch (_) {}
 }

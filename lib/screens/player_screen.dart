@@ -590,11 +590,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
     int openGen,
     Future<Tracks> initialTracksFuture,
   ) async {
-    final extSubs = source.externalSubtitles;
-    if (extSubs.isEmpty) return;
-
     await initialTracksFuture;
     if (!mounted || openGen != _openGeneration) return;
+
+    final extSubs = source.externalSubtitles;
+    if (extSubs.isEmpty) {
+      // Ensure mpv `sub-visibility` is synced for embedded bitmap (PGS/DVD) tracks
+      // even when no external subtitles are attached.
+      await _syncSubtitleVisibility();
+      return;
+    }
 
     final preferred = _pickPreferredExternalSubtitle(extSubs);
     try {
@@ -651,6 +656,12 @@ class _PlayerScreenState extends State<PlayerScreen> {
         c == 'sub';
   }
 
+  bool _isBitmapSubtitleTrack(SubtitleTrack? track) {
+    if (track == null) return false;
+    if (track.image == true) return true;
+    return _isBitmapSubtitleCodec(track.codec);
+  }
+
   String _effectiveAudioTrackId() {
     if (_activeTrack.audio.id != 'auto') {
       return _activeTrack.audio.id;
@@ -667,7 +678,10 @@ class _PlayerScreenState extends State<PlayerScreen> {
 
   Future<void> _syncSubtitleVisibility() async {
     if (shouldEnableLibass()) return;
-    final sid = _effectiveSubtitleTrackId();
+    var sid = _effectiveSubtitleTrackId();
+    if (sid == 'auto') {
+      sid = await getMpvProperty(_player, 'sid') ?? 'auto';
+    }
     if (sid == 'no') {
       await setMpvSubVisibility(_player, false);
       return;
@@ -680,8 +694,16 @@ class _PlayerScreenState extends State<PlayerScreen> {
           .firstOrNull;
       isBitmap = _isBitmapSubtitleCodec(ext?.codec);
     } else if (sid != 'auto') {
-      final emb = _tracks.subtitle.where((t) => t.id == sid).firstOrNull;
-      isBitmap = _isBitmapSubtitleCodec(emb?.codec);
+      final emb = _tracks.subtitle.where((t) => t.id == sid).firstOrNull ??
+          (_activeTrack.subtitle.id == sid ? _activeTrack.subtitle : null);
+      if (emb != null) {
+        isBitmap = _isBitmapSubtitleTrack(emb);
+      } else {
+        // Track list may not have emitted yet; query mpv's active subtitle metadata directly.
+        final isImg = await getMpvProperty(_player, 'current-tracks/sub/image');
+        final codec = await getMpvProperty(_player, 'current-tracks/sub/codec');
+        isBitmap = isImg == 'yes' || _isBitmapSubtitleCodec(codec);
+      }
     }
     await setMpvSubVisibility(_player, isBitmap);
   }
@@ -1210,14 +1232,14 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     : AppColors.textSecondary,
               ),
               title: const Text('关闭字幕', style: TextStyle(color: AppColors.textPrimary)),
-              onTap: () {
-                _player.setSubtitleTrack(SubtitleTrack.no());
+              onTap: () async {
+                Navigator.of(ctx).pop();
                 setState(() {
                   _activeExternalSubtitleId = null;
                   _resolvedSubtitleTrackId = 'no';
                 });
-                _syncSubtitleVisibility();
-                Navigator.of(ctx).pop();
+                await _player.setSubtitleTrack(SubtitleTrack.no());
+                await _syncSubtitleVisibility();
               },
             ),
             if (external.isNotEmpty) ...[
@@ -1279,14 +1301,18 @@ class _PlayerScreenState extends State<PlayerScreen> {
                     _formatSubtitleTrackTitle(track),
                     style: const TextStyle(color: AppColors.textPrimary),
                   ),
-                  onTap: () {
+                  onTap: () async {
+                    final isBitmap = _isBitmapSubtitleTrack(track);
+                    Navigator.of(ctx).pop();
                     setState(() {
                       _activeExternalSubtitleId = null;
                       _resolvedSubtitleTrackId = track.id;
                     });
-                    _player.setSubtitleTrack(track);
-                    _syncSubtitleVisibility();
-                    Navigator.of(ctx).pop();
+                    await _player.setSubtitleTrack(track);
+                    if (!shouldEnableLibass()) {
+                      await setMpvSubVisibility(_player, isBitmap);
+                    }
+                    await _syncSubtitleVisibility();
                   },
                 ),
             ],
